@@ -1,0 +1,32 @@
+Minecraft Blood - Full A-Z systems build (C8)
+==============================================
+Branding: Maazstudio (clean-room). No Mojang code/assets/jars committed.
+Target feel: Minecraft Java Edition 26.4.1.
+
+VERIFIED
+- blood check: PASS
+- blood test --engine vm: PASS (32 passed, 0 failed)
+- IR emit: PASS (dist/ir, 34 shards)
+- End-to-end flow test: Loading -> Welcome/Title -> Flat Survival world -> Nether -> End (12 eyes) -> Ender Dragon defeated -> Credits
+
+A-Z SYSTEMS COVERED (model + logic, VM-tested)
+- Boot/menus: Maazstudio loading, panorama refs, title (Singleplayer/Multiplayer/Realms/Options/Quit/Language/Accessibility), welcome popup, singleplayer/create world/multiplayer/realms/pause/death/end credits.
+- Settings: Options root + Video/Music/Controls/Accessibility/Language/Skin/Chat/Resource Packs/Telemetry/Credits/Mouse/Keybinds; 26.4.1-observed video defaults.
+- World: fake flat grass chunk (bedrock/dirt/grass), block place/break, day/night, weather, dimensions (Overworld/Nether/End), portals/eyes.
+- Player: spawn/move/jump/gravity/collision, sprint/sneak, air/saturation, hunger/eat, damage/respawn, XP.
+- HUD/GUI: health/hunger/armor/XP/hotbar/held item/crosshair/hand, F5 camera, F3 debug, hand swing.
+- Inventory/items/blocks: hotbar 9, 2x2 crafting model, core item/block registries, recipes, food registry.
+- Mobs/combat/PvP: Cow/Sheep/Pig/Chicken/Villager/Zombie/Skeleton/Creeper/Spider/Enderman/Blaze/EnderDragon, hostile AI chase, attack cooldown, weapon damage, armor reduction, PvP hit.
+- Progression: Nether portal, 12 Eyes of Ender, End portal, Ender Dragon boss fight/crystals, dragon defeat -> credits/end poem marker.
+
+NOT YET (requires native toolchain + renderer implementation)
+- Native Windows .exe link on this machine: BLOCKED (`clang.exe` missing; no lld-link/MSVC/Windows SDK/winget/choco/scoop found).
+- Real Win32+DX11 renderer, real textures/fonts/audio from local MC assets, real input loop, GPU chunk meshing, real network play, full 1:1 visual pixel parity.
+
+EXE BUILD (run on machine with toolchain)
+  winget install LLVM.LLVM
+  winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  # open NEW terminal
+  cd "C:\Users\MY HOME\Desktop\Minecraft Blood"
+  .\build_exe.ps1
+  # output: .\dist\MinecraftBlood.exe

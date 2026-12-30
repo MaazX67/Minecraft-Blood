@@ -1,0 +1,2441 @@
+﻿namespace minecraft_blood
+
+// v0.1 menu prototype + fake flat world (no real worldgen).
+// Branding: Maazstudio. Reference target: Minecraft Java Edition 26.4.1 feel.
+
+pub const GAME_NAME: str = "Minecraft Blood"
+pub const STUDIO_NAME: str = "Maazstudio"
+pub const MC_VERSION: str = "26.4.1"
+pub const VERSION_LABEL: str = "Minecraft 26.4.1 (Blood replica)"
+pub const COPYRIGHT_LINE: str = "Maazstudio. Not Mojang. Clean-room build."
+pub const TITLE_SPLASH: str = "This is good for Realms."
+
+pub const AIR: u16 = 0
+pub const GRASS_BLOCK: u16 = 2
+pub const DIRT: u16 = 3
+pub const BEDROCK: u16 = 7
+
+pub const CHUNK_W: u64 = 16
+pub const CHUNK_H: u64 = 128
+pub const CHUNK_D: u64 = 16
+
+pub fn chunk_volume() -> u64 {
+    CHUNK_W * CHUNK_H * CHUNK_D
+}
+
+pub fn index_xyz(x: u64, y: u64, z: u64) -> u64 {
+    (y * CHUNK_D + z) * CHUNK_W + x
+}
+
+pub fn in_bounds(x: u64, y: u64, z: u64) -> bool {
+    x < CHUNK_W && y < CHUNK_H && z < CHUNK_D
+}
+
+pub struct Chunk {
+    pub x: i32,
+    pub z: i32,
+    pub blocks: Vec<u16>,
+}
+
+pub fn new_chunk(cx: i32, cz: i32) -> Chunk {
+    let blocks: Vec<u16> = Vec.filled<u16>(chunk_volume(), AIR)
+    Chunk { x: cx, z: cz, blocks: blocks }
+}
+
+pub fn chunk_get(c: Chunk, x: u64, y: u64, z: u64) -> u16 {
+    if !in_bounds(x, y, z) {
+        return AIR
+    }
+    let i = index_xyz(x, y, z)
+    c.blocks.get_cloned(i) ?? AIR
+}
+
+pub fn chunk_set(move c: Chunk, x: u64, y: u64, z: u64, id: u16) -> Chunk {
+    if in_bounds(x, y, z) {
+        let i = index_xyz(x, y, z)
+        if i < c.blocks.len() {
+            c.blocks[i] = id
+        }
+    }
+    c
+}
+
+// Fake flat grass world: bedrock, dirt, grass top.
+pub fn fill_fake_flat_grass(move c: Chunk) -> Chunk {
+    let y: u64 = 0
+    loop {
+        if y >= CHUNK_H {
+            break
+        }
+        let z: u64 = 0
+        loop {
+            if z >= CHUNK_D {
+                break
+            }
+            let x: u64 = 0
+            loop {
+                if x >= CHUNK_W {
+                    break
+                }
+                let id = if y == 0 {
+                    BEDROCK
+                } else if y < 3 {
+                    DIRT
+                } else if y == 3 {
+                    GRASS_BLOCK
+                } else {
+                    AIR
+                }
+                c = chunk_set(move c, x, y, z, id)
+                x += 1
+            }
+            z += 1
+        }
+        y += 1
+    }
+    c
+}
+
+pub fn count_non_air(c: Chunk) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    let total = c.blocks.len()
+    loop {
+        if i >= total {
+            break
+        }
+        let b = c.blocks.get_cloned(i) ?? AIR
+        if b != AIR {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+pub enum Screen {
+    Loading,
+    Title,
+    Singleplayer,
+    CreateWorld,
+    Multiplayer,
+    Realms,
+    OptionsRoot,
+    OptionsMusic,
+    OptionsVideo,
+    OptionsControls,
+    OptionsLanguage,
+    OptionsAccessibility,
+    OptionsSkin,
+    OptionsChat,
+    OptionsResourcePacks,
+    OptionsTelemetry,
+    OptionsCredits,
+    InWorld,
+    PauseMenu,
+}
+
+pub enum CameraMode {
+    FirstPerson,
+    ThirdPersonBack,
+    ThirdPersonFront,
+}
+
+pub fn camera_name(m: CameraMode) -> str {
+    match m {
+        .FirstPerson => "FirstPerson",
+        .ThirdPersonBack => "ThirdPersonBack",
+        .ThirdPersonFront => "ThirdPersonFront",
+    }
+}
+
+pub fn toggle_f5(m: CameraMode) -> CameraMode {
+    match m {
+        .FirstPerson => .ThirdPersonBack,
+        .ThirdPersonBack => .ThirdPersonFront,
+        .ThirdPersonFront => .FirstPerson,
+    }
+}
+
+pub struct UiButton {
+    pub id: str,
+    pub label: str,
+    pub enabled: bool,
+}
+
+pub fn mk_button(move id: str, move label: str, enabled: bool) -> UiButton {
+    UiButton { id: id, label: label, enabled: enabled }
+}
+
+pub fn title_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("singleplayer", "Singleplayer", true))
+    b.push(mk_button("multiplayer", "Multiplayer", true))
+    b.push(mk_button("realms", "Minecraft Realms", true))
+    b.push(mk_button("options", "Options...", true))
+    b.push(mk_button("quit", "Quit Game", true))
+    b.push(mk_button("language", "Language", true))
+    b.push(mk_button("accessibility", "Accessibility", true))
+    b
+}
+
+pub fn welcome_popup_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("narrator", "Narrator: OFF", true))
+    b.push(mk_button("music_sounds", "Music & Sounds...", true))
+    b.push(mk_button("accessibility", "Accessibility Settings...", true))
+    b.push(mk_button("language", "Language...", true))
+    b.push(mk_button("continue", "Continue", true))
+    b
+}
+
+pub fn singleplayer_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("world_select", "Select World", false))
+    b.push(mk_button("create_new", "Create New World", true))
+    b.push(mk_button("edit", "Edit", false))
+    b.push(mk_button("delete", "Delete", false))
+    b.push(mk_button("recreate", "Re-Create", false))
+    b.push(mk_button("back", "Back", true))
+    b
+}
+
+pub fn create_world_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("tab_game", "Game", true))
+    b.push(mk_button("tab_world", "World", true))
+    b.push(mk_button("tab_more", "More", true))
+    b.push(mk_button("world_type", "World Type: Flat", true))
+    b.push(mk_button("create", "Create New World", true))
+    b.push(mk_button("cancel", "Cancel", true))
+    b
+}
+
+pub fn options_root_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("skin", "Skin Customization...", true))
+    b.push(mk_button("music", "Music & Sounds...", true))
+    b.push(mk_button("video", "Video Settings...", true))
+    b.push(mk_button("controls", "Controls...", true))
+    b.push(mk_button("language", "Language...", true))
+    b.push(mk_button("chat", "Chat Settings...", true))
+    b.push(mk_button("resource_packs", "Resource Packs...", true))
+    b.push(mk_button("accessibility", "Accessibility Settings...", true))
+    b.push(mk_button("mouse", "Mouse Settings...", true))
+    b.push(mk_button("telemetry", "Telemetry Data...", true))
+    b.push(mk_button("credits", "Credits & Attribution...", true))
+    b.push(mk_button("keybinds", "Key Binds...", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn pause_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("back_to_game", "Back to Game", true))
+    b.push(mk_button("advancements", "Advancements", true))
+    b.push(mk_button("statistics", "Statistics", true))
+    b.push(mk_button("options", "Options...", true))
+    b.push(mk_button("world_options", "World Options...", false))
+    b.push(mk_button("save_quit", "Save and Quit to Title", true))
+    b
+}
+
+pub struct SliderSetting {
+    pub id: str,
+    pub label: str,
+    pub value: u64,
+    pub max: u64,
+}
+
+pub fn mk_slider(move id: str, move label: str, value: u64, max: u64) -> SliderSetting {
+    SliderSetting { id: id, label: label, value: value, max: max }
+}
+
+pub struct ToggleSetting {
+    pub id: str,
+    pub label: str,
+    pub value: bool,
+}
+
+pub fn mk_toggle(move id: str, move label: str, value: bool) -> ToggleSetting {
+    ToggleSetting { id: id, label: label, value: value }
+}
+
+pub struct MusicSettings {
+    pub master: SliderSetting,
+    pub music: SliderSetting,
+    pub blocks: SliderSetting,
+    pub weather: SliderSetting,
+    pub hostile: SliderSetting,
+    pub friendly: SliderSetting,
+    pub players: SliderSetting,
+    pub ambient: SliderSetting,
+    pub voice: SliderSetting,
+    pub show_subtitles: ToggleSetting,
+}
+
+pub fn default_music_settings() -> MusicSettings {
+    MusicSettings {
+        master: mk_slider("master", "Master Volume", 100, 100),
+        music: mk_slider("music", "Music", 100, 100),
+        blocks: mk_slider("blocks", "Blocks", 100, 100),
+        weather: mk_slider("weather", "Weather", 100, 100),
+        hostile: mk_slider("hostile", "Hostile Creatures", 100, 100),
+        friendly: mk_slider("friendly", "Friendly Creatures", 100, 100),
+        players: mk_slider("players", "Players", 100, 100),
+        ambient: mk_slider("ambient", "Ambient/Environment", 100, 100),
+        voice: mk_slider("voice", "Voice/Speech", 100, 100),
+        show_subtitles: mk_toggle("subtitles", "Show Subtitles", false),
+    }
+}
+
+pub struct VideoSettings {
+    pub graphics: str,
+    pub render_distance: u64,
+    pub simulation_distance: u64,
+    pub smooth_lighting: bool,
+    pub vsync: bool,
+    pub max_fps: u64,
+    pub gui_scale: str,
+    pub fullscreen: bool,
+    pub view_bobbing: bool,
+    pub clouds: str,
+    pub entity_shadows: bool,
+}
+
+pub fn default_video_settings() -> VideoSettings {
+    VideoSettings {
+        graphics: "Fancy",
+        render_distance: 12,
+        simulation_distance: 12,
+        smooth_lighting: true,
+        vsync: false,
+        max_fps: 0, // 0 = Unlimited
+        gui_scale: "Auto",
+        fullscreen: true,
+        view_bobbing: true,
+        clouds: "true",
+        entity_shadows: false,
+    }
+}
+
+pub struct ControlsSettings {
+    pub mouse_sensitivity: SliderSetting,
+    pub invert_mouse: ToggleSetting,
+    pub auto_jump: ToggleSetting,
+    pub sneak_mode: str,
+    pub sprint_mode: str,
+}
+
+pub fn default_controls_settings() -> ControlsSettings {
+    ControlsSettings {
+        mouse_sensitivity: mk_slider("sensitivity", "Mouse Sensitivity", 50, 100),
+        invert_mouse: mk_toggle("invert_mouse", "Invert Mouse", false),
+        auto_jump: mk_toggle("auto_jump", "Auto-Jump", false),
+        sneak_mode: "Hold",
+        sprint_mode: "Hold",
+    }
+}
+
+pub struct AccessibilitySettings {
+    pub narrator: str,
+    pub show_subtitles: bool,
+    pub high_contrast: bool,
+    pub auto_jump: bool,
+    pub menu_background_blur: u64,
+}
+
+pub fn default_accessibility_settings() -> AccessibilitySettings {
+    AccessibilitySettings {
+        narrator: "OFF",
+        show_subtitles: false,
+        high_contrast: false,
+        auto_jump: false,
+        menu_background_blur: 2,
+    }
+}
+
+pub struct Player {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub vel_y: i32,
+    pub on_ground: bool,
+    pub yaw: i32,
+    pub pitch: i32,
+}
+
+pub fn default_player() -> Player {
+    Player { x: 8, y: 5, z: 8, vel_y: 0, on_ground: true, yaw: 0, pitch: 0 }
+}
+
+pub fn player_jump(move p: Player) -> Player {
+    if p.on_ground {
+        p.vel_y = 1
+        p.on_ground = false
+    }
+    p
+}
+
+pub fn player_tick_physics(move p: Player) -> Player {
+    // Flat world top is y=4 (grass). Player stands at y=5.
+    if !p.on_ground {
+        p.y = p.y + p.vel_y
+        p.vel_y = p.vel_y - 1
+        if p.y <= 5 {
+            p.y = 5
+            p.vel_y = 0
+            p.on_ground = true
+        }
+    }
+    p
+}
+
+pub fn player_move(move p: Player, dx: i32, dz: i32) -> Player {
+    let nx = p.x + dx
+    let nz = p.z + dz
+    if nx >= 0 && nx < 16 {
+        p.x = nx
+    }
+    if nz >= 0 && nz < 16 {
+        p.z = nz
+    }
+    p
+}
+
+pub struct PlayerHud {
+    pub health: u64,
+    pub max_health: u64,
+    pub hunger: u64,
+    pub max_hunger: u64,
+    pub armor: u64,
+    pub xp_level: u64,
+    pub xp_progress: u64,
+    pub hotbar_slot: u64,
+    pub held_item: str,
+    pub show_crosshair: bool,
+    pub show_hotbar: bool,
+    pub show_hand: bool,
+}
+
+pub fn default_hud() -> PlayerHud {
+    PlayerHud {
+        health: 20,
+        max_health: 20,
+        hunger: 20,
+        max_hunger: 20,
+        armor: 0,
+        xp_level: 0,
+        xp_progress: 0,
+        hotbar_slot: 0,
+        held_item: "Grass Block",
+        show_crosshair: true,
+        show_hotbar: true,
+        show_hand: true,
+    }
+}
+
+pub struct LoadingState {
+    pub stage: str,
+    pub progress: u64,
+    pub done: bool,
+}
+
+pub fn loading_start() -> LoadingState {
+    LoadingState { stage: "Maazstudio", progress: 0, done: false }
+}
+
+pub fn loading_advance(s: LoadingState, move next_stage: str, progress: u64) -> LoadingState {
+    let p = if progress > 100 { 100 } else { progress }
+    LoadState_new(next_stage, p, p >= 100)
+}
+
+pub fn LoadState_new(move stage: str, progress: u64, done: bool) -> LoadingState {
+    LoadingState { stage: stage, progress: progress, done: done }
+}
+
+pub struct Panorama {
+    pub face0: str,
+    pub face1: str,
+    pub face2: str,
+    pub face3: str,
+    pub face4: str,
+    pub face5: str,
+    pub overlay: str,
+}
+
+pub fn default_panorama() -> Panorama {
+    Panorama {
+        face0: "textures/gui/title/background/panorama_0.png",
+        face1: "textures/gui/title/background/panorama_1.png",
+        face2: "textures/gui/title/background/panorama_2.png",
+        face3: "textures/gui/title/background/panorama_3.png",
+        face4: "textures/gui/title/background/panorama_4.png",
+        face5: "textures/gui/title/background/panorama_5.png",
+        overlay: "textures/gui/title/background/panorama_overlay.png",
+    }
+}
+
+pub struct SoundEvent {
+    pub id: str,
+    pub volume: u64,
+}
+
+pub fn ui_click_sound() -> SoundEvent {
+    SoundEvent { id: "ui.button.click", volume: 100 }
+}
+
+pub fn menu_music() -> SoundEvent {
+    SoundEvent { id: "music.menu", volume: 100 }
+}
+
+pub struct GameApp {
+    pub screen: Screen,
+    pub loading: LoadingState,
+    pub music: MusicSettings,
+    pub video: VideoSettings,
+    pub controls: ControlsSettings,
+    pub accessibility: AccessibilitySettings,
+    pub hud: PlayerHud,
+    pub player: Player,
+    pub camera: CameraMode,
+    pub world_chunk: Chunk,
+    pub world_loaded: bool,
+    pub last_sound: str,
+    pub splash: str,
+    pub panorama: Panorama,
+    pub show_welcome_popup: bool,
+    pub narrator: str,
+}
+
+pub fn new_app() -> GameApp {
+    GameApp {
+        screen: .Loading,
+        loading: loading_start(),
+        music: default_music_settings(),
+        video: default_video_settings(),
+        controls: default_controls_settings(),
+        accessibility: default_accessibility_settings(),
+        hud: default_hud(),
+        player: default_player(),
+        camera: .FirstPerson,
+        world_chunk: new_chunk(0, 0),
+        world_loaded: false,
+        last_sound: "",
+        splash: TITLE_SPLASH,
+        panorama: default_panorama(),
+        show_welcome_popup: true,
+        narrator: "OFF",
+    }
+}
+
+pub fn app_tick_loading(move app: GameApp) -> GameApp {
+    let p = app.loading.progress
+    if p < 10 {
+        app.loading = loading_advance(app.loading, "Maazstudio", 10)
+    } else if p < 30 {
+        app.loading = loading_advance(app.loading, "Loading resources", 30)
+    } else if p < 55 {
+        app.loading = loading_advance(app.loading, "Loading textures", 55)
+    } else if p < 80 {
+        app.loading = loading_advance(app.loading, "Building UI", 80)
+    } else if p < 100 {
+        app.loading = loading_advance(app.loading, "Ready", 100)
+    } else {
+        app.screen = .Title
+    }
+    if app.loading.done {
+        app.screen = .Title
+    }
+    app
+}
+
+pub fn play_click(move app: GameApp) -> GameApp {
+    let s = ui_click_sound()
+    app.last_sound = s.id
+    app
+}
+
+pub fn open_singleplayer(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .Singleplayer; app }
+pub fn open_multiplayer(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .Multiplayer; app }
+pub fn open_realms(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .Realms; app }
+pub fn open_options(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsRoot; app }
+pub fn open_create_world(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .CreateWorld; app }
+pub fn back_to_title(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .Title; app }
+pub fn open_video_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsVideo; app }
+pub fn open_music_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsMusic; app }
+pub fn open_controls_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsControls; app }
+pub fn open_accessibility_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsAccessibility; app }
+pub fn open_language_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsLanguage; app }
+pub fn open_skin_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsSkin; app }
+pub fn open_chat_settings(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsChat; app }
+pub fn open_resource_packs(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsResourcePacks; app }
+pub fn open_telemetry(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsTelemetry; app }
+pub fn open_credits(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .OptionsCredits; app }
+
+pub fn start_fake_world(move app: GameApp) -> GameApp {
+    app = play_click(move app)
+    let c = new_chunk(0, 0)
+    app.world_chunk = fill_fake_flat_grass(move c)
+    app.world_loaded = true
+    app.player = default_player()
+    app.camera = .FirstPerson
+    app.screen = .InWorld
+    app
+}
+
+pub fn open_pause_menu(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .PauseMenu; app }
+pub fn resume_world(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .InWorld; app }
+pub fn save_and_quit_to_title(move app: GameApp) -> GameApp { app = play_click(move app); app.screen = .Title; app }
+
+pub fn toggle_camera(move app: GameApp) -> GameApp {
+    app.camera = toggle_f5(app.camera)
+    app
+}
+
+pub fn tick_world(move app: GameApp) -> GameApp {
+    app.player = player_tick_physics(move app.player)
+    app
+}
+
+pub fn hud_line(h: PlayerHud) -> str {
+    let s = "HP "
+    s.push_u64(h.health)
+    s.push("/")
+    s.push_u64(h.max_health)
+    s.push(" | Hunger ")
+    s.push_u64(h.hunger)
+    s.push("/")
+    s.push_u64(h.max_hunger)
+    s.push(" | XP ")
+    s.push_u64(h.xp_level)
+    s.push(" | Slot ")
+    s.push_u64(h.hotbar_slot)
+    s.push(" | ")
+    s.push(h.held_item)
+    s
+}
+
+pub fn screen_name(s: Screen) -> str {
+    match s {
+        .Loading => "Loading",
+        .Title => "Title",
+        .Singleplayer => "Singleplayer",
+        .CreateWorld => "CreateWorld",
+        .Multiplayer => "Multiplayer",
+        .Realms => "Realms",
+        .OptionsRoot => "OptionsRoot",
+        .OptionsMusic => "OptionsMusic",
+        .OptionsVideo => "OptionsVideo",
+        .OptionsControls => "OptionsControls",
+        .OptionsLanguage => "OptionsLanguage",
+        .OptionsAccessibility => "OptionsAccessibility",
+        .OptionsSkin => "OptionsSkin",
+        .OptionsChat => "OptionsChat",
+        .OptionsResourcePacks => "OptionsResourcePacks",
+        .OptionsTelemetry => "OptionsTelemetry",
+        .OptionsCredits => "OptionsCredits",
+        .InWorld => "InWorld",
+        .PauseMenu => "PauseMenu",
+    }
+}
+
+test "title has core buttons" {
+    let b = title_buttons()
+    assert b.len() == 7
+    let first = b.get_cloned(0)
+    assert match first { .Some(v) => v.id == "singleplayer", .None => false }
+}
+
+test "options root has all categories" {
+    let b = options_root_buttons()
+    assert b.len() == 13
+}
+
+test "loading reaches title with panorama" {
+    let app = new_app()
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    assert match app.screen { .Title => true, _ => false }
+    assert app.loading.done
+    assert app.panorama.face0.contains("panorama_0")
+}
+
+test "menu flow and click sound" {
+    let app = new_app()
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = open_options(move app)
+    assert match app.screen { .OptionsRoot => true, _ => false }
+    assert app.last_sound == "ui.button.click"
+    let app = open_video_settings(move app)
+    assert match app.screen { .OptionsVideo => true, _ => false }
+    let app = back_to_title(move app)
+    assert match app.screen { .Title => true, _ => false }
+}
+
+test "fake flat grass world hud and f5 camera" {
+    let app = new_app()
+    let app = start_fake_world(move app)
+    assert match app.screen { .InWorld => true, _ => false }
+    assert app.world_loaded
+    assert chunk_get(app.world_chunk, 0, 0, 0) == BEDROCK
+    assert chunk_get(app.world_chunk, 0, 3, 0) == GRASS_BLOCK
+    assert chunk_get(app.world_chunk, 0, 4, 0) == AIR
+    assert count_non_air(app.world_chunk) > 0
+    let line = hud_line(app.hud)
+    assert line.contains("HP 20/20")
+    let app = toggle_camera(move app)
+    assert match app.camera { .ThirdPersonBack => true, _ => false }
+    let app = toggle_camera(move app)
+    assert match app.camera { .ThirdPersonFront => true, _ => false }
+    let app = toggle_camera(move app)
+    assert match app.camera { .FirstPerson => true, _ => false }
+}
+
+test "player physics jump and land" {
+    let p = default_player()
+    assert p.on_ground
+    let p = player_jump(move p)
+    assert !p.on_ground
+    let p = player_tick_physics(move p)
+    let p = player_tick_physics(move p)
+    let p = player_tick_physics(move p)
+    assert p.on_ground
+    assert p.y == 5
+}
+
+test "pause and quit to title" {
+    let app = new_app()
+    let app = start_fake_world(move app)
+    let app = open_pause_menu(move app)
+    assert match app.screen { .PauseMenu => true, _ => false }
+    let app = resume_world(move app)
+    assert match app.screen { .InWorld => true, _ => false }
+    let app = open_pause_menu(move app)
+    let app = save_and_quit_to_title(move app)
+    assert match app.screen { .Title => true, _ => false }
+}
+
+pub struct ItemStack {
+    pub id: str,
+    pub name: str,
+    pub count: u64,
+}
+
+pub fn empty_stack() -> ItemStack {
+    ItemStack { id: "air", name: "Empty", count: 0 }
+}
+
+pub fn grass_stack() -> ItemStack {
+    ItemStack { id: "grass_block", name: "Grass Block", count: 64 }
+}
+
+pub fn dirt_stack() -> ItemStack {
+    ItemStack { id: "dirt", name: "Dirt", count: 64 }
+}
+
+pub struct Inventory {
+    pub hotbar: Vec<ItemStack>,
+    pub selected: u64,
+}
+
+pub fn default_inventory() -> Inventory {
+    let h: Vec<ItemStack> = []
+    h.push(grass_stack())
+    h.push(dirt_stack())
+    h.push(ItemStack { id: "stone", name: "Stone", count: 64 })
+    h.push(ItemStack { id: "oak_planks", name: "Oak Planks", count: 64 })
+    h.push(empty_stack())
+    h.push(empty_stack())
+    h.push(empty_stack())
+    h.push(empty_stack())
+    h.push(empty_stack())
+    Inventory { hotbar: h, selected: 0 }
+}
+
+pub fn selected_item_name(inv: Inventory) -> str {
+    let it = inv.hotbar.get_cloned(inv.selected)
+    match it {
+        .Some(v) => v.name,
+        .None => "Empty",
+    }
+}
+
+pub enum MobKind {
+    Zombie,
+    Cow,
+    Sheep,
+}
+
+pub fn mob_name(k: MobKind) -> str {
+    match k {
+        .Zombie => "Zombie",
+        .Cow => "Cow",
+        .Sheep => "Sheep",
+    }
+}
+
+pub struct Mob {
+    pub kind: MobKind,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub health: i32,
+    pub hostile: bool,
+}
+
+pub fn spawn_default_mobs() -> Vec<Mob> {
+    let m: Vec<Mob> = []
+    m.push(Mob { kind: .Cow, x: 10, y: 4, z: 10, health: 10, hostile: false })
+    m.push(Mob { kind: .Sheep, x: 6, y: 4, z: 12, health: 8, hostile: false })
+    m.push(Mob { kind: .Zombie, x: 12, y: 4, z: 6, health: 20, hostile: true })
+    m
+}
+
+pub fn mob_tick(move m: Mob, player_x: i32, player_z: i32) -> Mob {
+    if m.hostile {
+        if m.x < player_x { m.x = m.x + 1 }
+        if m.x > player_x { m.x = m.x - 1 }
+        if m.z < player_z { m.z = m.z + 1 }
+        if m.z > player_z { m.z = m.z - 1 }
+    }
+    m
+}
+
+pub struct WorldTime {
+    pub ticks: u64,
+}
+
+pub fn new_world_time() -> WorldTime {
+    WorldTime { ticks: 0 }
+}
+
+pub fn tick_time(move t: WorldTime) -> WorldTime {
+    t.ticks = t.ticks + 1
+    t
+}
+
+pub fn is_day(t: WorldTime) -> bool {
+    (t.ticks % 24000) < 12000
+}
+
+pub fn place_block(move c: Chunk, x: u64, y: u64, z: u64, id: u16) -> Chunk {
+    chunk_set(move c, x, y, z, id)
+}
+
+pub fn break_block(move c: Chunk, x: u64, y: u64, z: u64) -> Chunk {
+    chunk_set(move c, x, y, z, AIR)
+}
+
+test "inventory hotbar selects item" {
+    let inv = default_inventory()
+    assert inv.hotbar.len() == 9
+    assert selected_item_name(inv) == "Grass Block"
+}
+
+test "fake world block place break" {
+    let c = fill_fake_flat_grass(new_chunk(0, 0))
+    let c = place_block(move c, 1, 4, 1, DIRT)
+    assert chunk_get(c, 1, 4, 1) == DIRT
+    let c = break_block(move c, 1, 4, 1)
+    assert chunk_get(c, 1, 4, 1) == AIR
+}
+
+test "mobs spawn and hostile moves" {
+    let mobs = spawn_default_mobs()
+    assert mobs.len() == 3
+    let z = mobs.get_cloned(2)
+    let ok = match z {
+        .Some(m) => {
+            let m2 = mob_tick(move m, 0, 0)
+            m2.x < 12
+        },
+        .None => false,
+    }
+    assert ok
+}
+
+test "world time day night" {
+    let t = new_world_time()
+    assert is_day(t)
+    let t2 = WorldTime { ticks: 13000 }
+    assert !is_day(t2)
+}
+
+
+// ==================== C2: gameplay systems (prototype) ====================
+
+pub struct HandState {
+    pub swinging: bool,
+    pub swing_ticks: u64,
+    pub cooldown_ticks: u64,
+}
+
+pub fn default_hand() -> HandState {
+    HandState { swinging: false, swing_ticks: 0, cooldown_ticks: 0 }
+}
+
+pub fn hand_swing(move h: HandState) -> HandState {
+    h.swinging = true
+    h.swing_ticks = 6
+    h
+}
+
+pub fn hand_tick(move h: HandState) -> HandState {
+    if h.swinging {
+        if h.swing_ticks > 0 {
+            h.swing_ticks = h.swing_ticks - 1
+        }
+        if h.swing_ticks == 0 {
+            h.swinging = false
+        }
+    }
+    if h.cooldown_ticks > 0 {
+        h.cooldown_ticks = h.cooldown_ticks - 1
+    }
+    h
+}
+
+pub struct DebugOverlay {
+    pub visible: bool,
+    pub fps: u64,
+    pub biome: str,
+    pub dimension: str,
+}
+
+pub fn default_debug_overlay() -> DebugOverlay {
+    DebugOverlay { visible: false, fps: 60, biome: "plains", dimension: "minecraft:overworld" }
+}
+
+pub fn toggle_debug(move d: DebugOverlay) -> DebugOverlay {
+    d.visible = !d.visible
+    d
+}
+
+pub fn debug_line(d: DebugOverlay, p: Player, t: WorldTime) -> str {
+    let s = "Minecraft Blood 26.4.1 | FPS "
+    s.push_u64(d.fps)
+    s.push(" | Y ")
+    s.push_u64(p.y.to_u64())
+    s.push(" | ")
+    s.push(d.biome)
+    s.push(" | Day ")
+    s.push_u64(t.ticks / 24000)
+    s
+}
+
+pub fn select_hotbar_slot(move inv: Inventory, slot: u64) -> Inventory {
+    if slot < inv.hotbar.len() {
+        inv.selected = slot
+    }
+    inv
+}
+
+pub fn hotbar_scroll(move inv: Inventory, dir: i32) -> Inventory {
+    let len = inv.hotbar.len()
+    if len == 0 {
+        return inv
+    }
+    let cur = inv.selected
+    let next = if dir > 0 {
+        if cur + 1 >= len { 0 } else { cur + 1 }
+    } else {
+        if cur == 0 { len - 1 } else { cur - 1 }
+    }
+    inv.selected = next
+    inv
+}
+
+pub struct GameRules {
+    pub peaceful: bool,
+    pub do_daylight_cycle: bool,
+    pub keep_inventory: bool,
+    pub mob_griefing: bool,
+    pub do_mob_spawning: bool,
+}
+
+pub fn default_game_rules() -> GameRules {
+    GameRules {
+        peaceful: false,
+        do_daylight_cycle: true,
+        keep_inventory: false,
+        mob_griefing: true,
+        do_mob_spawning: true,
+    }
+}
+
+pub struct WorldMeta {
+    pub name: str,
+    pub seed: str,
+    pub game_mode: str,
+    pub world_type: str,
+    pub hardcore: bool,
+    pub allow_commands: bool,
+}
+
+pub fn default_flat_world_meta() -> WorldMeta {
+    WorldMeta {
+        name: "New World",
+        seed: "",
+        game_mode: "Survival",
+        world_type: "Flat",
+        hardcore: false,
+        allow_commands: false,
+    }
+}
+
+pub struct SaveMeta {
+    pub world_name: str,
+    pub player_x: i32,
+    pub player_y: i32,
+    pub player_z: i32,
+    pub ticks: u64,
+}
+
+pub fn make_save(move meta: WorldMeta, p: Player, t: WorldTime) -> SaveMeta {
+    SaveMeta {
+        world_name: meta.name,
+        player_x: p.x,
+        player_y: p.y,
+        player_z: p.z,
+        ticks: t.ticks,
+    }
+}
+
+pub fn player_take_damage(move p: Player, amount: i32, move hud: PlayerHud) -> PlayerHud {
+    let dmg: u64 = if amount < 0 { 0 } else { amount.to_u64() }
+    if hud.health > dmg {
+        hud.health = hud.health - dmg
+    } else {
+        hud.health = 0
+    }
+    // keep player position; respawn handled separately
+    let _ = p
+    hud
+}
+
+pub fn player_respawn(move p: Player, move hud: PlayerHud) -> (Player, PlayerHud) {
+    p = default_player()
+    hud.health = hud.max_health
+    hud.hunger = hud.max_hunger
+    (p, hud)
+}
+
+pub fn mob_take_damage(move m: Mob, amount: i32) -> Mob {
+    m.health = m.health - amount
+    m
+}
+
+pub fn mob_is_dead(m: Mob) -> bool {
+    m.health <= 0
+}
+
+pub fn tick_mobs(move mobs: Vec<Mob>, player_x: i32, player_z: i32) -> Vec<Mob> {
+    let out: Vec<Mob> = []
+    let i: u64 = 0
+    loop {
+        if i >= mobs.len() {
+            break
+        }
+        let m = mobs.get_cloned(i)
+        match m {
+            .Some(mv) => {
+                let mv2 = mob_tick(move mv, player_x, player_z)
+                if !mob_is_dead(mv2) {
+                    out.push(mv2)
+                }
+            },
+            .None => {},
+        }
+        i += 1
+    }
+    out
+}
+
+pub struct ChatLine {
+    pub sender: str,
+    pub text: str,
+}
+
+pub fn system_chat(move text: str) -> ChatLine {
+    ChatLine { sender: "System", text: text }
+}
+
+pub fn command_help() -> str {
+    "/help /time set day /gamemode /give /kill /tp"
+}
+
+pub struct WorldListEntry {
+    pub name: str,
+    pub subtitle: str,
+    pub selectable: bool,
+}
+
+pub fn default_world_list() -> Vec<WorldListEntry> {
+    let w: Vec<WorldListEntry> = []
+    w.push(WorldListEntry { name: "Blood Flat Demo", subtitle: "Flat, Survival, Maazstudio", selectable: true })
+    w
+}
+
+pub struct ServerEntry {
+    pub name: str,
+    pub address: str,
+    pub status: str,
+}
+
+pub fn default_server_list() -> Vec<ServerEntry> {
+    let s: Vec<ServerEntry> = []
+    s.push(ServerEntry { name: "Localhost", address: "127.0.0.1:25565", status: "offline (prototype)" })
+    s
+}
+
+pub fn video_settings_lines(v: VideoSettings) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("Graphics")
+    out.push("Render Distance")
+    out.push("Simulation Distance")
+    out.push("Smooth Lighting")
+    out.push("VSync")
+    out.push("Max Framerate")
+    out.push("GUI Scale")
+    out.push("Fullscreen")
+    out.push("View Bobbing")
+    out.push("Clouds")
+    out.push("Entity Shadows")
+    let _ = v
+    out
+}
+
+pub fn controls_lines() -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("Mouse Sensitivity")
+    out.push("Invert Mouse")
+    out.push("Auto-Jump")
+    out.push("Sneak: Hold")
+    out.push("Sprint: Hold")
+    out.push("F5: Toggle Perspective")
+    out.push("F3: Debug Overlay")
+    out
+}
+
+pub struct GameSession {
+    pub app: GameApp,
+    pub inventory: Inventory,
+    pub mobs: Vec<Mob>,
+    pub time: WorldTime,
+    pub rules: GameRules,
+    pub world_meta: WorldMeta,
+    pub hand: HandState,
+    pub debug: DebugOverlay,
+}
+
+pub fn new_session() -> GameSession {
+    GameSession {
+        app: new_app(),
+        inventory: default_inventory(),
+        mobs: spawn_default_mobs(),
+        time: new_world_time(),
+        rules: default_game_rules(),
+        world_meta: default_flat_world_meta(),
+        hand: default_hand(),
+        debug: default_debug_overlay(),
+    }
+}
+
+pub fn session_start_flat_world(move s: GameSession) -> GameSession {
+    s.app = start_fake_world(move s.app)
+    s.inventory = default_inventory()
+    s.mobs = spawn_default_mobs()
+    s.time = new_world_time()
+    s.hand = default_hand()
+    s
+}
+
+pub fn session_tick(move s: GameSession) -> GameSession {
+    s.app = tick_world(move s.app)
+    s.time = tick_time(move s.time)
+    s.hand = hand_tick(move s.hand)
+    s.mobs = tick_mobs(move s.mobs, s.app.player.x, s.app.player.z)
+    s
+}
+
+pub fn session_toggle_debug(move s: GameSession) -> GameSession {
+    s.debug = toggle_debug(move s.debug)
+    s
+}
+
+pub fn session_swing_hand(move s: GameSession) -> GameSession {
+    s.hand = hand_swing(move s.hand)
+    s
+}
+
+pub fn session_select_slot(move s: GameSession, slot: u64) -> GameSession {
+    s.inventory = select_hotbar_slot(move s.inventory, slot)
+    let name = selected_item_name(s.inventory)
+    s.app.hud.held_item = name
+    s.app.hud.hotbar_slot = slot
+    s
+}
+
+test "hand swing and tick" {
+    let h = default_hand()
+    let h = hand_swing(move h)
+    assert h.swinging
+    let h = hand_tick(move h)
+    assert h.swing_ticks == 5
+}
+
+test "debug overlay toggle and line" {
+    let d = default_debug_overlay()
+    assert !d.visible
+    let d = toggle_debug(move d)
+    assert d.visible
+    let line = debug_line(d, default_player(), new_world_time())
+    assert line.contains("Minecraft Blood")
+}
+
+test "hotbar selection and scroll" {
+    let inv = default_inventory()
+    let inv = select_hotbar_slot(move inv, 2)
+    assert selected_item_name(inv) == "Stone"
+    let inv = hotbar_scroll(move inv, 1)
+    assert inv.selected == 3
+}
+
+test "session starts flat world and ticks" {
+    let s = new_session()
+    let s = session_start_flat_world(move s)
+    assert match s.app.screen { .InWorld => true, _ => false }
+    assert s.mobs.len() == 3
+    let s = session_tick(move s)
+    assert s.time.ticks == 1
+}
+
+test "player damage and respawn" {
+    let p = default_player()
+    let hud = default_hud()
+    let hud2 = player_take_damage(p, 6, hud)
+    assert hud2.health == 14
+    let p2 = default_player()
+    let (p3, hud3) = player_respawn(move p2, move hud2)
+    assert p3.y == 5
+    assert hud3.health == 20
+}
+
+test "world meta and save" {
+    let meta = default_flat_world_meta()
+    assert meta.world_type == "Flat"
+    let save = make_save(meta, default_player(), new_world_time())
+    assert save.world_name == "New World"
+}
+
+
+// ==================== C3: registries, create-world, settings completeness ====================
+
+pub enum GameMode {
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+}
+
+pub fn game_mode_name(m: GameMode) -> str {
+    match m {
+        .Survival => "Survival",
+        .Creative => "Creative",
+        .Adventure => "Adventure",
+        .Spectator => "Spectator",
+    }
+}
+
+pub enum Difficulty {
+    Peaceful,
+    Easy,
+    Normal,
+    Hard,
+}
+
+pub fn difficulty_name(d: Difficulty) -> str {
+    match d {
+        .Peaceful => "Peaceful",
+        .Easy => "Easy",
+        .Normal => "Normal",
+        .Hard => "Hard",
+    }
+}
+
+pub struct CreateWorldSettings {
+    pub name: str,
+    pub game_mode: GameMode,
+    pub difficulty: Difficulty,
+    pub allow_cheats: bool,
+    pub world_type: str,
+    pub seed: str,
+    pub generate_structures: bool,
+    pub bonus_chest: bool,
+}
+
+pub fn default_create_world_settings() -> CreateWorldSettings {
+    CreateWorldSettings {
+        name: "New World",
+        game_mode: .Survival,
+        difficulty: .Normal,
+        allow_cheats: false,
+        world_type: "Flat",
+        seed: "",
+        generate_structures: true,
+        bonus_chest: false,
+    }
+}
+
+pub struct WorldListScreenState {
+    pub entries: Vec<WorldListEntry>,
+    pub selected: u64,
+}
+
+pub fn default_world_list_state() -> WorldListScreenState {
+    WorldListScreenState { entries: default_world_list(), selected: 0 }
+}
+
+pub struct MultiplayerState {
+    pub servers: Vec<ServerEntry>,
+    pub selected: u64,
+    pub status: str,
+}
+
+pub fn default_multiplayer_state() -> MultiplayerState {
+    MultiplayerState { servers: default_server_list(), selected: 0, status: "Pinging..." }
+}
+
+pub struct KeyBind {
+    pub action: str,
+    pub key: str,
+}
+
+pub fn default_keybinds() -> Vec<KeyBind> {
+    let k: Vec<KeyBind> = []
+    k.push(KeyBind { action: "Forward", key: "W" })
+    k.push(KeyBind { action: "Back", key: "S" })
+    k.push(KeyBind { action: "Left", key: "A" })
+    k.push(KeyBind { action: "Right", key: "D" })
+    k.push(KeyBind { action: "Jump", key: "Space" })
+    k.push(KeyBind { action: "Sneak", key: "Left Shift" })
+    k.push(KeyBind { action: "Sprint", key: "Left Control" })
+    k.push(KeyBind { action: "Inventory", key: "E" })
+    k.push(KeyBind { action: "Drop", key: "Q" })
+    k.push(KeyBind { action: "Chat", key: "T" })
+    k.push(KeyBind { action: "Command", key: "/" })
+    k.push(KeyBind { action: "Toggle Perspective", key: "F5" })
+    k.push(KeyBind { action: "Debug Overlay", key: "F3" })
+    k.push(KeyBind { action: "Fullscreen", key: "F11" })
+    k.push(KeyBind { action: "Attack/Destroy", key: "Mouse1" })
+    k.push(KeyBind { action: "Use Item/Place Block", key: "Mouse2" })
+    k.push(KeyBind { action: "Pick Block", key: "Mouse3" })
+    k
+}
+
+pub struct MouseSettings {
+    pub sensitivity: SliderSetting,
+    pub invert_y: ToggleSetting,
+    pub scroll_sensitivity: SliderSetting,
+    pub discrete_scroll: ToggleSetting,
+}
+
+pub fn default_mouse_settings() -> MouseSettings {
+    MouseSettings {
+        sensitivity: mk_slider("mouse_sensitivity", "Mouse Sensitivity", 100, 200),
+        invert_y: mk_toggle("invert_y", "Invert Mouse", false),
+        scroll_sensitivity: mk_slider("scroll_sensitivity", "Scroll Sensitivity", 100, 200),
+        discrete_scroll: mk_toggle("discrete_scroll", "Discrete Scrolling", false),
+    }
+}
+
+pub struct ChatSettings {
+    pub chat: ToggleSetting,
+    pub colors: ToggleSetting,
+    pub links: ToggleSetting,
+    pub prompt_links: ToggleSetting,
+    pub opacity: SliderSetting,
+    pub scale: SliderSetting,
+    pub line_spacing: SliderSetting,
+    pub width: SliderSetting,
+    pub focused_height: SliderSetting,
+    pub unfocused_height: SliderSetting,
+}
+
+pub fn default_chat_settings() -> ChatSettings {
+    ChatSettings {
+        chat: mk_toggle("chat", "Chat", true),
+        colors: mk_toggle("colors", "Colors", true),
+        links: mk_toggle("links", "Web Links", true),
+        prompt_links: mk_toggle("prompt_links", "Prompt on Links", true),
+        opacity: mk_slider("chat_opacity", "Chat Text Opacity", 100, 100),
+        scale: mk_slider("chat_scale", "Chat Text Size", 100, 100),
+        line_spacing: mk_slider("chat_line_spacing", "Line Spacing", 0, 100),
+        width: mk_slider("chat_width", "Chat Width", 100, 100),
+        focused_height: mk_slider("chat_focused_height", "Focused Height", 100, 100),
+        unfocused_height: mk_slider("chat_unfocused_height", "Unfocused Height", 25, 100),
+    }
+}
+
+pub struct SkinCustomization {
+    pub cape: ToggleSetting,
+    pub jacket: ToggleSetting,
+    pub left_sleeve: ToggleSetting,
+    pub right_sleeve: ToggleSetting,
+    pub left_pants: ToggleSetting,
+    pub right_pants: ToggleSetting,
+    pub hat: ToggleSetting,
+    pub main_hand: str,
+}
+
+pub fn default_skin_customization() -> SkinCustomization {
+    SkinCustomization {
+        cape: mk_toggle("cape", "Cape", true),
+        jacket: mk_toggle("jacket", "Jacket", true),
+        left_sleeve: mk_toggle("left_sleeve", "Left Sleeve", true),
+        right_sleeve: mk_toggle("right_sleeve", "Right Sleeve", true),
+        left_pants: mk_toggle("left_pants", "Left Pants Leg", true),
+        right_pants: mk_toggle("right_pants", "Right Pants Leg", true),
+        hat: mk_toggle("hat", "Hat", true),
+        main_hand: "Right",
+    }
+}
+
+pub struct ResourcePackEntry {
+    pub name: str,
+    pub enabled: bool,
+    pub builtin: bool,
+}
+
+pub fn default_resource_packs() -> Vec<ResourcePackEntry> {
+    let p: Vec<ResourcePackEntry> = []
+    p.push(ResourcePackEntry { name: "Default", enabled: true, builtin: true })
+    p
+}
+
+pub struct LanguageEntry {
+    pub code: str,
+    pub name: str,
+    pub region_name: str,
+}
+
+pub fn default_languages() -> Vec<LanguageEntry> {
+    let l: Vec<LanguageEntry> = []
+    l.push(LanguageEntry { code: "en_us", name: "English", region_name: "US" })
+    l.push(LanguageEntry { code: "en_gb", name: "English", region_name: "UK" })
+    l.push(LanguageEntry { code: "ur_pk", name: "Urdu", region_name: "Pakistan" })
+    l
+}
+
+pub fn credits_lines() -> Vec<str> {
+    let c: Vec<str> = []
+    c.push("Minecraft Blood")
+    c.push("A clean-room Maazstudio build")
+    c.push("Target feel: Java Edition 26.4.1")
+    c.push("No Mojang code. No Mojang assets.")
+    c.push("Built with Blood")
+    c
+}
+
+
+// ==================== C4: screen models completeness + gameplay rules ====================
+
+pub fn multiplayer_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("join_server", "Join Server", true))
+    b.push(mk_button("direct_connect", "Direct Connection", true))
+    b.push(mk_button("add_server", "Add Server", true))
+    b.push(mk_button("edit", "Edit", false))
+    b.push(mk_button("delete", "Delete", false))
+    b.push(mk_button("refresh", "Refresh", true))
+    b.push(mk_button("back", "Back", true))
+    b
+}
+
+pub fn realms_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("buy_realm", "Buy a Realm!", false))
+    b.push(mk_button("pending_invites", "Pending Invites", false))
+    b.push(mk_button("back", "Back", true))
+    b
+}
+
+pub fn video_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("fullscreen", "Fullscreen: ON", true))
+    b.push(mk_button("vsync", "VSync: OFF", true))
+    b.push(mk_button("max_fps", "Max Framerate: Unlimited", true))
+    b.push(mk_button("gui_scale", "GUI Scale: Auto", true))
+    b.push(mk_button("brightness", "Brightness: Bright", true))
+    b.push(mk_button("entity_shadows", "Entity Shadows: OFF", true))
+    b.push(mk_button("entity_distance", "Entity Distance: 75%", true))
+    b.push(mk_button("cloud_distance", "Cloud Distance: 32 Chunks", true))
+    b.push(mk_button("menu_background_blur", "Menu Background Blur: 2", true))
+    b.push(mk_button("view_bobbing", "View Bobbing: ON", true))
+    b.push(mk_button("weather_radius", "Weather Effect Radius: 5 Blocks", true))
+    b.push(mk_button("texture_filtering", "Texture Filtering: None", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn music_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("master", "Master Volume", true))
+    b.push(mk_button("music", "Music", true))
+    b.push(mk_button("jukebox", "Jukebox/Note Blocks", true))
+    b.push(mk_button("weather", "Weather", true))
+    b.push(mk_button("blocks", "Blocks", true))
+    b.push(mk_button("hostile", "Hostile Creatures", true))
+    b.push(mk_button("friendly", "Friendly Creatures", true))
+    b.push(mk_button("players", "Players", true))
+    b.push(mk_button("ambient", "Ambient/Environment", true))
+    b.push(mk_button("voice", "Voice/Speech", true))
+    b.push(mk_button("subtitles", "Show Subtitles: OFF", true))
+    b.push(mk_button("music_toast", "Music Toast: ON", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn controls_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("mouse", "Mouse Settings...", true))
+    b.push(mk_button("keybinds", "Key Binds...", true))
+    b.push(mk_button("sneak", "Sneak: Hold", true))
+    b.push(mk_button("sprint", "Sprint: Hold", true))
+    b.push(mk_button("auto_jump", "Auto-Jump: OFF", true))
+    b.push(mk_button("operator_items", "Operator Items Tab: OFF", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn accessibility_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("narrator", "Narrator: OFF", true))
+    b.push(mk_button("subtitles", "Show Subtitles: OFF", true))
+    b.push(mk_button("high_contrast", "High Contrast: OFF", true))
+    b.push(mk_button("auto_jump", "Auto-Jump: OFF", true))
+    b.push(mk_button("menu_background_blur", "Menu Background Blur", true))
+    b.push(mk_button("text_background", "Text Background", true))
+    b.push(mk_button("chat_opacity", "Chat Text Opacity", true))
+    b.push(mk_button("distortion", "Distortion Effects", true))
+    b.push(mk_button("fov_effects", "FOV Effects", true))
+    b.push(mk_button("darkness", "Darkness Pulsing", true))
+    b.push(mk_button("damage_tilt", "Damage Tilt", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn language_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("en_us", "English (US)", true))
+    b.push(mk_button("en_gb", "English (UK)", true))
+    b.push(mk_button("ur_pk", "Urdu (Pakistan)", true))
+    b.push(mk_button("force_unicode", "Force Unicode Font: OFF", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn skin_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("cape", "Cape: ON", true))
+    b.push(mk_button("jacket", "Jacket: ON", true))
+    b.push(mk_button("left_sleeve", "Left Sleeve: ON", true))
+    b.push(mk_button("right_sleeve", "Right Sleeve: ON", true))
+    b.push(mk_button("left_pants", "Left Pants Leg: ON", true))
+    b.push(mk_button("right_pants", "Right Pants Leg: ON", true))
+    b.push(mk_button("hat", "Hat: ON", true))
+    b.push(mk_button("main_hand", "Main Hand: Right", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn chat_settings_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("chat", "Chat: Shown", true))
+    b.push(mk_button("colors", "Colors: ON", true))
+    b.push(mk_button("links", "Web Links: ON", true))
+    b.push(mk_button("prompt_links", "Prompt on Links: ON", true))
+    b.push(mk_button("opacity", "Chat Text Opacity", true))
+    b.push(mk_button("scale", "Text Size", true))
+    b.push(mk_button("width", "Width", true))
+    b.push(mk_button("focused_height", "Focused Height", true))
+    b.push(mk_button("unfocused_height", "Unfocused Height", true))
+    b.push(mk_button("line_spacing", "Line Spacing", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn resource_packs_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("open_pack_folder", "Open Pack Folder", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn telemetry_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("data", "Data: Minimal", true))
+    b.push(mk_button("done", "Done", true))
+    b
+}
+
+pub fn credits_buttons() -> Vec<UiButton> {
+    let b: Vec<UiButton> = []
+    b.push(mk_button("back", "Done", true))
+    b
+}
+
+pub fn screen_buttons(s: Screen) -> Vec<UiButton> {
+    match s {
+        .Loading => {
+            let b: Vec<UiButton> = []
+            b
+        },
+        .Title => title_buttons(),
+        .Singleplayer => singleplayer_buttons(),
+        .CreateWorld => create_world_buttons(),
+        .Multiplayer => multiplayer_buttons(),
+        .Realms => realms_buttons(),
+        .OptionsRoot => options_root_buttons(),
+        .OptionsMusic => music_settings_buttons(),
+        .OptionsVideo => video_settings_buttons(),
+        .OptionsControls => controls_settings_buttons(),
+        .OptionsLanguage => language_settings_buttons(),
+        .OptionsAccessibility => accessibility_settings_buttons(),
+        .OptionsSkin => skin_settings_buttons(),
+        .OptionsChat => chat_settings_buttons(),
+        .OptionsResourcePacks => resource_packs_buttons(),
+        .OptionsTelemetry => telemetry_buttons(),
+        .OptionsCredits => credits_buttons(),
+        .InWorld => {
+            let b: Vec<UiButton> = []
+            b
+        },
+        .PauseMenu => pause_buttons(),
+    }
+}
+
+pub struct CombatState {
+    pub attack_cooldown: u64,
+    pub last_hit_ticks: u64,
+}
+
+pub fn default_combat() -> CombatState {
+    CombatState { attack_cooldown: 0, last_hit_ticks: 0 }
+}
+
+pub fn combat_tick(move c: CombatState) -> CombatState {
+    if c.attack_cooldown > 0 { c.attack_cooldown = c.attack_cooldown - 1 }
+    c.last_hit_ticks = c.last_hit_ticks + 1
+    c
+}
+
+pub fn can_attack(c: CombatState) -> bool {
+    c.attack_cooldown == 0
+}
+
+pub fn do_attack(move c: CombatState) -> CombatState {
+    c.attack_cooldown = 10
+    c.last_hit_ticks = 0
+    c
+}
+
+pub struct PlayerStats {
+    pub air: u64,
+    pub max_air: u64,
+    pub food_saturation: u64,
+    pub fall_distance: u64,
+    pub sprinting: bool,
+    pub sneaking: bool,
+}
+
+pub fn default_player_stats() -> PlayerStats {
+    PlayerStats { air: 300, max_air: 300, food_saturation: 5, fall_distance: 0, sprinting: false, sneaking: false }
+}
+
+pub fn toggle_sprint(move st: PlayerStats) -> PlayerStats {
+    st.sprinting = !st.sprinting
+    if st.sprinting { st.sneaking = false }
+    st
+}
+
+pub fn toggle_sneak(move st: PlayerStats) -> PlayerStats {
+    st.sneaking = !st.sneaking
+    if st.sneaking { st.sprinting = false }
+    st
+}
+
+pub struct CraftingGrid {
+    pub slots: Vec<ItemStack>,
+}
+
+pub fn new_crafting_2x2() -> CraftingGrid {
+    let s: Vec<ItemStack> = []
+    s.push(empty_stack())
+    s.push(empty_stack())
+    s.push(empty_stack())
+    s.push(empty_stack())
+    CraftingGrid { slots: s }
+}
+
+pub fn crafting_is_empty(g: CraftingGrid) -> bool {
+    let i: u64 = 0
+    loop {
+        if i >= g.slots.len() { break }
+        let it = g.slots.get_cloned(i)
+        match it {
+            .Some(v) => { if v.count > 0 { return false } },
+            .None => {},
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn block_name(id: u16) -> str {
+    if id == AIR { return "air" }
+    if id == GRASS_BLOCK { return "grass_block" }
+    if id == DIRT { return "dirt" }
+    if id == BEDROCK { return "bedrock" }
+    "unknown"
+}
+
+pub fn item_for_block(id: u16) -> ItemStack {
+    if id == GRASS_BLOCK { return grass_stack() }
+    if id == DIRT { return dirt_stack() }
+    if id == BEDROCK { return ItemStack { id: "bedrock", name: "Bedrock", count: 1 } }
+    empty_stack()
+}
+
+test "create world defaults to flat survival" {
+    let cw = default_create_world_settings()
+    assert cw.world_type == "Flat"
+    assert match cw.game_mode { .Survival => true, _ => false }
+    assert match cw.difficulty { .Normal => true, _ => false }
+}
+
+test "screen button counts cover menus" {
+    assert multiplayer_buttons().len() == 7
+    assert video_settings_buttons().len() == 13
+    assert music_settings_buttons().len() == 13
+    assert controls_settings_buttons().len() == 7
+    assert accessibility_settings_buttons().len() == 12
+    assert language_settings_buttons().len() == 5
+    assert screen_buttons(.Title).len() == 7
+    assert pause_buttons().len() == 6
+    assert welcome_popup_buttons().len() == 5
+}
+
+test "combat cooldown and attack" {
+    let c = default_combat()
+    assert can_attack(c)
+    let c = do_attack(move c)
+    assert !can_attack(c)
+    let c = combat_tick(move c)
+    assert c.attack_cooldown == 9
+}
+
+test "player stats sprint sneak exclusive" {
+    let st = default_player_stats()
+    let st = toggle_sprint(move st)
+    assert st.sprinting
+    let st = toggle_sneak(move st)
+    assert st.sneaking
+    assert !st.sprinting
+}
+
+test "crafting and block registry" {
+    let g = new_crafting_2x2()
+    assert crafting_is_empty(g)
+    assert block_name(GRASS_BLOCK) == "grass_block"
+    let it = item_for_block(DIRT)
+    assert it.name == "Dirt"
+}
+
+test "welcome popup and 2641 defaults match reference" {
+    let app = new_app()
+    assert app.show_welcome_popup
+    assert app.narrator == "OFF"
+    assert app.splash == "This is good for Realms."
+    assert app.video.fullscreen
+    assert !app.video.vsync
+    assert !app.video.entity_shadows
+    let w = welcome_popup_buttons()
+    let first = w.get_cloned(0)
+    assert match first { .Some(v) => v.label == "Narrator: OFF", .None => false }
+}
+
+// ==================== C5: full block/item registries (core set) ====================
+
+pub const STONE: u16 = 1
+pub const GRASS_BLOCK_ID: u16 = 2
+pub const DIRT_ID: u16 = 3
+pub const COBBLESTONE: u16 = 4
+pub const OAK_PLANKS: u16 = 5
+pub const OAK_LOG: u16 = 17
+pub const OAK_LEAVES: u16 = 18
+pub const GLASS: u16 = 20
+pub const SAND: u16 = 12
+pub const GRAVEL: u16 = 13
+pub const WATER: u16 = 9
+pub const LAVA: u16 = 11
+pub const COAL_ORE: u16 = 16
+pub const IRON_ORE: u16 = 15
+pub const GOLD_ORE: u16 = 14
+pub const DIAMOND_ORE: u16 = 56
+pub const BEDROCK_ID: u16 = 7
+pub const OBSIDIAN: u16 = 49
+pub const CRAFTING_TABLE: u16 = 58
+pub const FURNACE: u16 = 61
+pub const CHEST: u16 = 54
+pub const TORCH: u16 = 50
+pub const NETHERRACK: u16 = 87
+pub const END_STONE: u16 = 121
+pub const END_PORTAL_FRAME: u16 = 120
+
+pub fn block_name_v2(id: u16) -> str {
+    if id == AIR { return "air" }
+    if id == STONE { return "stone" }
+    if id == GRASS_BLOCK_ID { return "grass_block" }
+    if id == DIRT_ID { return "dirt" }
+    if id == COBBLESTONE { return "cobblestone" }
+    if id == OAK_PLANKS { return "oak_planks" }
+    if id == OAK_LOG { return "oak_log" }
+    if id == OAK_LEAVES { return "oak_leaves" }
+    if id == GLASS { return "glass" }
+    if id == SAND { return "sand" }
+    if id == GRAVEL { return "gravel" }
+    if id == WATER { return "water" }
+    if id == LAVA { return "lava" }
+    if id == COAL_ORE { return "coal_ore" }
+    if id == IRON_ORE { return "iron_ore" }
+    if id == GOLD_ORE { return "gold_ore" }
+    if id == DIAMOND_ORE { return "diamond_ore" }
+    if id == BEDROCK_ID { return "bedrock" }
+    if id == OBSIDIAN { return "obsidian" }
+    if id == CRAFTING_TABLE { return "crafting_table" }
+    if id == FURNACE { return "furnace" }
+    if id == CHEST { return "chest" }
+    if id == TORCH { return "torch" }
+    if id == NETHERRACK { return "netherrack" }
+    if id == END_STONE { return "end_stone" }
+    if id == END_PORTAL_FRAME { return "end_portal_frame" }
+    "unknown"
+}
+
+pub fn block_is_solid(id: u16) -> bool {
+    if id == AIR { return false }
+    if id == WATER { return false }
+    if id == LAVA { return false }
+    if id == TORCH { return false }
+    true
+}
+
+pub struct ItemDef {
+    pub id: str,
+    pub name: str,
+    pub stack_max: u64,
+    pub is_tool: bool,
+}
+
+pub fn item_def(move id: str, move name: str, stack_max: u64, is_tool: bool) -> ItemDef {
+    ItemDef { id: id, name: name, stack_max: stack_max, is_tool: is_tool }
+}
+
+pub fn core_item_registry() -> Vec<ItemDef> {
+    let items: Vec<ItemDef> = []
+    items.push(item_def("wooden_sword", "Wooden Sword", 1, true))
+    items.push(item_def("stone_sword", "Stone Sword", 1, true))
+    items.push(item_def("iron_sword", "Iron Sword", 1, true))
+    items.push(item_def("diamond_sword", "Diamond Sword", 1, true))
+    items.push(item_def("wooden_pickaxe", "Wooden Pickaxe", 1, true))
+    items.push(item_def("stone_pickaxe", "Stone Pickaxe", 1, true))
+    items.push(item_def("iron_pickaxe", "Iron Pickaxe", 1, true))
+    items.push(item_def("diamond_pickaxe", "Diamond Pickaxe", 1, true))
+    items.push(item_def("bow", "Bow", 1, true))
+    items.push(item_def("arrow", "Arrow", 64, false))
+    items.push(item_def("shield", "Shield", 1, true))
+    items.push(item_def("apple", "Apple", 64, false))
+    items.push(item_def("bread", "Bread", 64, false))
+    items.push(item_def("cooked_beef", "Cooked Beef", 64, false))
+    items.push(item_def("ender_pearl", "Ender Pearl", 16, false))
+    items.push(item_def("blaze_rod", "Blaze Rod", 64, false))
+    items.push(item_def("ender_eye", "Eye of Ender", 64, false))
+    items.push(item_def("torch", "Torch", 64, false))
+    items.push(item_def("cobblestone", "Cobblestone", 64, false))
+    items.push(item_def("oak_planks", "Oak Planks", 64, false))
+    items
+}
+
+// ==================== C6: mobs/entities/combat/dimensions/progression ====================
+
+pub enum MobKindV2 {
+    Player,
+    Zombie,
+    Skeleton,
+    Creeper,
+    Spider,
+    Enderman,
+    Cow,
+    Sheep,
+    Pig,
+    Chicken,
+    Villager,
+    Blaze,
+    EnderDragon,
+}
+
+pub fn mob_name_v2(k: MobKindV2) -> str {
+    match k {
+        .Player => "Player",
+        .Zombie => "Zombie",
+        .Skeleton => "Skeleton",
+        .Creeper => "Creeper",
+        .Spider => "Spider",
+        .Enderman => "Enderman",
+        .Cow => "Cow",
+        .Sheep => "Sheep",
+        .Pig => "Pig",
+        .Chicken => "Chicken",
+        .Villager => "Villager",
+        .Blaze => "Blaze",
+        .EnderDragon => "Ender Dragon",
+    }
+}
+
+pub fn mob_max_health(k: MobKindV2) -> i32 {
+    match k {
+        .Player => 20,
+        .Zombie => 20,
+        .Skeleton => 20,
+        .Creeper => 20,
+        .Spider => 16,
+        .Enderman => 40,
+        .Cow => 10,
+        .Sheep => 8,
+        .Pig => 10,
+        .Chicken => 4,
+        .Villager => 20,
+        .Blaze => 20,
+        .EnderDragon => 200,
+    }
+}
+
+pub fn mob_is_hostile(k: MobKindV2) -> bool {
+    match k {
+        .Zombie => true,
+        .Skeleton => true,
+        .Creeper => true,
+        .Spider => true,
+        .Enderman => true,
+        .Blaze => true,
+        .EnderDragon => true,
+        _ => false,
+    }
+}
+
+pub fn mob_attack_damage(k: MobKindV2) -> i32 {
+    match k {
+        .Zombie => 3,
+        .Skeleton => 2,
+        .Creeper => 10,
+        .Spider => 2,
+        .Enderman => 7,
+        .Blaze => 5,
+        .EnderDragon => 8,
+        _ => 0,
+    }
+}
+
+pub struct Entity {
+    pub kind: MobKindV2,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub hp: i32,
+    pub alive: bool,
+}
+
+pub fn spawn_entity(move kind: MobKindV2, x: i32, y: i32, z: i32) -> Entity {
+    let hp = mob_max_health(kind)
+    Entity { kind: kind, x: x, y: y, z: z, hp: hp, alive: true }
+}
+
+pub fn entity_damage(move e: Entity, amount: i32) -> Entity {
+    if !e.alive { return e }
+    e.hp = e.hp - amount
+    if e.hp <= 0 {
+        e.hp = 0
+        e.alive = false
+    }
+    e
+}
+
+pub enum Dimension {
+    Overworld,
+    Nether,
+    TheEnd,
+}
+
+pub fn dimension_name(d: Dimension) -> str {
+    match d {
+        .Overworld => "Overworld",
+        .Nether => "Nether",
+        .TheEnd => "The End",
+    }
+}
+
+pub struct GameProgress {
+    pub entered_nether: bool,
+    pub entered_end: bool,
+    pub ender_dragon_defeated: bool,
+    pub credits_shown: bool,
+}
+
+pub fn new_progress() -> GameProgress {
+    GameProgress { entered_nether: false, entered_end: false, ender_dragon_defeated: false, credits_shown: false }
+}
+
+pub fn enter_nether(move p: GameProgress) -> GameProgress { p.entered_nether = true; p }
+pub fn enter_end(move p: GameProgress) -> GameProgress { p.entered_end = true; p }
+pub fn defeat_ender_dragon(move p: GameProgress) -> GameProgress { p.ender_dragon_defeated = true; p.credits_shown = true; p }
+
+pub fn game_is_completed(p: GameProgress) -> bool {
+    p.ender_dragon_defeated
+}
+
+pub struct CombatResult {
+    pub attacker_hp: i32,
+    pub target_hp: i32,
+    pub target_alive: bool,
+}
+
+pub fn pvp_hit(attacker_hp: i32, target_hp: i32, weapon_damage: i32) -> CombatResult {
+    let thp = target_hp - weapon_damage
+    let alive = thp > 0
+    let final_hp = if alive { thp } else { 0 }
+    CombatResult { attacker_hp: attacker_hp, target_hp: final_hp, target_alive: alive }
+}
+
+pub fn weapon_damage(item_id: str) -> i32 {
+    if item_id == "wooden_sword" { return 4 }
+    if item_id == "stone_sword" { return 5 }
+    if item_id == "iron_sword" { return 6 }
+    if item_id == "diamond_sword" { return 7 }
+    if item_id == "bow" { return 6 }
+    1
+}
+
+pub fn armor_reduction(points: i32) -> i32 {
+    // simple model: each armor point reduces 4% up to 80%
+    let r = points * 4
+    if r > 80 { 80 } else { r }
+}
+
+pub fn apply_armor_damage(raw: i32, armor_points: i32) -> i32 {
+    let red = armor_reduction(armor_points)
+    let reduced = (raw * (100 - red)) / 100
+    if reduced < 1 { 1 } else { reduced }
+}
+
+test "mob registry and dragon boss" {
+    assert mob_max_health(.EnderDragon) == 200
+    assert mob_is_hostile(.Zombie)
+    assert !mob_is_hostile(.Cow)
+    assert mob_attack_damage(.Creeper) == 10
+}
+
+test "entity damage kills" {
+    let z = spawn_entity(.Zombie, 0, 4, 0)
+    let z = entity_damage(move z, 20)
+    assert !z.alive
+    assert z.hp == 0
+}
+
+test "pvp and armor" {
+    let r = pvp_hit(20, 20, weapon_damage("diamond_sword"))
+    assert r.target_hp == 13
+    let dmg = apply_armor_damage(10, 20)
+    assert dmg == 2
+}
+
+test "progression to ender dragon" {
+    let p = new_progress()
+    let p = enter_nether(move p)
+    let p = enter_end(move p)
+    let p = defeat_ender_dragon(move p)
+    assert game_is_completed(p)
+    assert p.credits_shown
+}
+
+
+// ==================== C7: crafting/food/xp/status/weather/loot/full progression ====================
+
+pub struct FoodItem {
+    pub id: str,
+    pub hunger: u64,
+    pub saturation: u64,
+}
+
+pub fn food_registry() -> Vec<FoodItem> {
+    let f: Vec<FoodItem> = []
+    f.push(FoodItem { id: "apple", hunger: 4, saturation: 2 })
+    f.push(FoodItem { id: "bread", hunger: 5, saturation: 6 })
+    f.push(FoodItem { id: "cooked_beef", hunger: 8, saturation: 12 })
+    f.push(FoodItem { id: "cooked_chicken", hunger: 6, saturation: 7 })
+    f.push(FoodItem { id: "golden_apple", hunger: 4, saturation: 9 })
+    f
+}
+
+pub fn food_value(id: str) -> FoodItem {
+    if id == "apple" { return FoodItem { id: "apple", hunger: 4, saturation: 2 } }
+    if id == "bread" { return FoodItem { id: "bread", hunger: 5, saturation: 6 } }
+    if id == "cooked_beef" { return FoodItem { id: "cooked_beef", hunger: 8, saturation: 12 } }
+    if id == "cooked_chicken" { return FoodItem { id: "cooked_chicken", hunger: 6, saturation: 7 } }
+    if id == "golden_apple" { return FoodItem { id: "golden_apple", hunger: 4, saturation: 9 } }
+    FoodItem { id: "none", hunger: 0, saturation: 0 }
+}
+
+pub fn eat_food(move hud: PlayerHud, move stats: PlayerStats, food_id: str) -> (PlayerHud, PlayerStats) {
+    let f = food_value(food_id)
+    hud.hunger = hud.hunger + f.hunger
+    if hud.hunger > hud.max_hunger { hud.hunger = hud.max_hunger }
+    stats.food_saturation = stats.food_saturation + f.saturation
+    (hud, stats)
+}
+
+pub struct XpState {
+    pub level: u64,
+    pub progress: u64, // 0..100
+}
+
+pub fn new_xp() -> XpState { XpState { level: 0, progress: 0 } }
+
+pub fn add_xp(move xp: XpState, amount: u64) -> XpState {
+    let total = xp.progress + amount
+    xp.level = xp.level + (total / 100)
+    xp.progress = total % 100
+    xp
+}
+
+pub enum StatusEffect {
+    Regeneration,
+    Poison,
+    Strength,
+    Speed,
+    SlowFalling,
+    FireResistance,
+    NightVision,
+}
+
+pub fn effect_name(e: StatusEffect) -> str {
+    match e {
+        .Regeneration => "Regeneration",
+        .Poison => "Poison",
+        .Strength => "Strength",
+        .Speed => "Speed",
+        .SlowFalling => "Slow Falling",
+        .FireResistance => "Fire Resistance",
+        .NightVision => "Night Vision",
+    }
+}
+
+pub enum Weather {
+    Clear,
+    Rain,
+    Thunder,
+}
+
+pub fn weather_name(w: Weather) -> str {
+    match w {
+        .Clear => "Clear",
+        .Rain => "Rain",
+        .Thunder => "Thunder",
+    }
+}
+
+pub struct WorldState {
+    pub dimension: Dimension,
+    pub weather: Weather,
+    pub time: WorldTime,
+    pub spawn_x: i32,
+    pub spawn_y: i32,
+    pub spawn_z: i32,
+}
+
+pub fn new_overworld_state() -> WorldState {
+    WorldState { dimension: .Overworld, weather: .Clear, time: new_world_time(), spawn_x: 8, spawn_y: 5, spawn_z: 8 }
+}
+
+pub fn set_weather(move w: WorldState, move weather: Weather) -> WorldState {
+    w.weather = weather
+    w
+}
+
+pub fn can_sleep(w: WorldState) -> bool {
+    match w.dimension {
+        .Overworld => true,
+        _ => false,
+    }
+}
+
+pub struct Recipe {
+    pub name: str,
+    pub output_id: str,
+    pub output_count: u64,
+}
+
+pub fn recipe(move name: str, move output_id: str, output_count: u64) -> Recipe {
+    Recipe { name: name, output_id: output_id, output_count: output_count }
+}
+
+pub fn core_recipes() -> Vec<Recipe> {
+    let r: Vec<Recipe> = []
+    r.push(recipe("oak_planks", "oak_planks", 4))
+    r.push(recipe("crafting_table", "crafting_table", 1))
+    r.push(recipe("sticks", "stick", 4))
+    r.push(recipe("wooden_pickaxe", "wooden_pickaxe", 1))
+    r.push(recipe("stone_pickaxe", "stone_pickaxe", 1))
+    r.push(recipe("iron_pickaxe", "iron_pickaxe", 1))
+    r.push(recipe("diamond_pickaxe", "diamond_pickaxe", 1))
+    r.push(recipe("wooden_sword", "wooden_sword", 1))
+    r.push(recipe("stone_sword", "stone_sword", 1))
+    r.push(recipe("iron_sword", "iron_sword", 1))
+    r.push(recipe("diamond_sword", "diamond_sword", 1))
+    r.push(recipe("furnace", "furnace", 1))
+    r.push(recipe("torch", "torch", 4))
+    r.push(recipe("chest", "chest", 1))
+    r.push(recipe("shield", "shield", 1))
+    r.push(recipe("bow", "bow", 1))
+    r.push(recipe("arrow", "arrow", 4))
+    r.push(recipe("bed", "bed", 1))
+    r.push(recipe("eye_of_ender", "ender_eye", 1))
+    r
+}
+
+pub struct PortalState {
+    pub nether_portal_lit: bool,
+    pub end_portal_open: bool,
+    pub eyes_placed: u64,
+}
+
+pub fn new_portal_state() -> PortalState {
+    PortalState { nether_portal_lit: false, end_portal_open: false, eyes_placed: 0 }
+}
+
+pub fn light_nether_portal(move p: PortalState) -> PortalState { p.nether_portal_lit = true; p }
+pub fn place_eye_of_ender(move p: PortalState) -> PortalState {
+    if p.eyes_placed < 12 { p.eyes_placed = p.eyes_placed + 1 }
+    if p.eyes_placed >= 12 { p.end_portal_open = true }
+    p
+}
+
+pub struct BossFight {
+    pub dragon: Entity,
+    pub crystals_remaining: u64,
+    pub active: bool,
+}
+
+pub fn start_dragon_fight() -> BossFight {
+    BossFight { dragon: spawn_entity(.EnderDragon, 0, 80, 0), crystals_remaining: 10, active: true }
+}
+
+pub fn destroy_crystal(move f: BossFight) -> BossFight {
+    if f.crystals_remaining > 0 { f.crystals_remaining = f.crystals_remaining - 1 }
+    f
+}
+
+pub fn hit_dragon(move f: BossFight, damage: i32) -> BossFight {
+    f.dragon = entity_damage(move f.dragon, damage)
+    if !f.dragon.alive { f.active = false }
+    f
+}
+
+pub fn dragon_defeated(f: BossFight) -> bool {
+    !f.dragon.alive
+}
+
+pub struct EndCredits {
+    pub poem_line_1: str,
+    pub poem_line_2: str,
+    pub studio: str,
+}
+
+pub fn default_end_credits() -> EndCredits {
+    EndCredits {
+        poem_line_1: "I see the player you mean.",
+        poem_line_2: "Yes. Take care. It has reached a higher level now.",
+        studio: "Maazstudio - Minecraft Blood (clean-room replica)",
+    }
+}
+
+test "food and hunger" {
+    let hud = default_hud()
+    let stats = default_player_stats()
+    let hud2 = PlayerHud { health: hud.health, max_health: hud.max_health, hunger: 10, max_hunger: hud.max_hunger, armor: hud.armor, xp_level: hud.xp_level, xp_progress: hud.xp_progress, hotbar_slot: hud.hotbar_slot, held_item: hud.held_item, show_crosshair: hud.show_crosshair, show_hotbar: hud.show_hotbar, show_hand: hud.show_hand }
+    let (hud3, _stats2) = eat_food(move hud2, move stats, "cooked_beef")
+    assert hud3.hunger == 18
+}
+
+test "xp levels up" {
+    let xp = new_xp()
+    let xp = add_xp(move xp, 250)
+    assert xp.level == 2
+    assert xp.progress == 50
+}
+
+test "portals and ender dragon defeat flow" {
+    let ps = new_portal_state()
+    let ps = light_nether_portal(move ps)
+    assert ps.nether_portal_lit
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    let ps = place_eye_of_ender(move ps)
+    assert ps.end_portal_open
+
+    let fight = start_dragon_fight()
+    let fight = destroy_crystal(move fight)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    assert dragon_defeated(fight)
+}
+
+test "recipes and weather" {
+    let r = core_recipes()
+    assert r.len() == 19
+    let w = new_overworld_state()
+    assert can_sleep(w)
+    let w2 = set_weather(move w, .Rain)
+    assert match w2.weather { .Rain => true, _ => false }
+}
+
+// ==================== C8: end-to-end game flow (menu -> dragon defeated) ====================
+
+pub enum GameFlowScreen {
+    Loading,
+    Welcome,
+    Title,
+    Singleplayer,
+    CreateWorld,
+    InWorld,
+    Pause,
+    DeathScreen,
+    EndCredits,
+}
+
+pub struct FullGame {
+    pub session: GameSession,
+    pub world: WorldState,
+    pub progress: GameProgress,
+    pub portals: PortalState,
+    pub xp: XpState,
+    pub flow: GameFlowScreen,
+}
+
+pub fn new_full_game() -> FullGame {
+    FullGame {
+        session: new_session(),
+        world: new_overworld_state(),
+        progress: new_progress(),
+        portals: new_portal_state(),
+        xp: new_xp(),
+        flow: .Loading,
+    }
+}
+
+pub fn flow_loading_to_title(move g: FullGame) -> FullGame {
+    let app = g.session.app
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    let app = app_tick_loading(move app)
+    g.session.app = app
+    g.flow = .Title
+    g
+}
+
+pub fn flow_start_flat_survival(move g: FullGame) -> FullGame {
+    g.session = session_start_flat_world(move g.session)
+    g.flow = .InWorld
+    g
+}
+
+pub fn flow_enter_nether(move g: FullGame) -> FullGame {
+    g.portals = light_nether_portal(move g.portals)
+    g.progress = enter_nether(move g.progress)
+    g.world.dimension = .Nether
+    g
+}
+
+pub fn flow_enter_end(move g: FullGame) -> FullGame {
+    let p = g.portals
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    let p = place_eye_of_ender(move p)
+    g.portals = p
+    g.progress = enter_end(move g.progress)
+    g.world.dimension = .TheEnd
+    g
+}
+
+pub fn flow_defeat_dragon(move g: FullGame) -> FullGame {
+    let fight = start_dragon_fight()
+    let fight = destroy_crystal(move fight)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    let fight = hit_dragon(move fight, 50)
+    if dragon_defeated(fight) {
+        g.progress = defeat_ender_dragon(move g.progress)
+        g.flow = .EndCredits
+    }
+    g
+}
+
+test "full game flow menu to ender dragon credits" {
+    let g = new_full_game()
+    let g = flow_loading_to_title(move g)
+    assert match g.flow { .Title => true, _ => false }
+    let g = flow_start_flat_survival(move g)
+    assert match g.flow { .InWorld => true, _ => false }
+    let g = flow_enter_nether(move g)
+    assert g.progress.entered_nether
+    let g = flow_enter_end(move g)
+    assert g.progress.entered_end
+    assert g.portals.end_portal_open
+    let g = flow_defeat_dragon(move g)
+    assert game_is_completed(g.progress)
+    assert match g.flow { .EndCredits => true, _ => false }
+}

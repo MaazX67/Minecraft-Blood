@@ -1,0 +1,36 @@
+Minecraft Blood - C4 status
+==========================
+blood check: PASS
+blood test --engine vm: PASS (22 passed, 0 failed)
+IR emit: PASS (dist/ir, 34 shards)
+Native EXE: BLOCKED on this machine
+
+EXE blocker (verified):
+  Command: blood build main.blood -o .\dist\MinecraftBlood.exe
+  Error: could not start clang.exe
+  Missing: clang/lld-link/cl/link, MSVC Build Tools + Windows SDK, and no winget/choco/scoop in PATH.
+
+To produce dist\MinecraftBlood.exe on a toolchain machine:
+  winget install LLVM.LLVM
+  winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  # open a NEW terminal
+  cd "C:\Users\MY HOME\Desktop\Minecraft Blood"
+  .\build_exe.ps1
+
+What C4 includes (A-Z systems prototype, VM-tested):
+- Menus: Loading/Maazstudio panorama refs, Title, Singleplayer, Create World (Flat/Survival/Normal defaults), Multiplayer, Realms, Pause.
+- Settings screens modeled: Options root + Video/Music/Controls/Accessibility/Language/Skin/Chat/Resource Packs/Telemetry/Credits/Mouse/Keybinds.
+- Fake flat world: 16x128x16 bedrock/dirt/grass.
+- Player: spawn/jump/gravity/collision/move/sprint/sneak/air/saturation/damage/respawn.
+- Camera: F5 FirstPerson/ThirdPersonBack/ThirdPersonFront.
+- HUD/GUI: health/hunger/armor/XP/hotbar/held item/crosshair/hand/debug overlay/F3.
+- Inventory/hotbar (9), 2x2 crafting model, block/item registry helpers.
+- Blocks: place/break, block names.
+- Mobs: Cow/Sheep/Zombie spawn, hostile chase, damage/death culling.
+- Combat: cooldown/attack gate.
+- World/meta: world time day/night, game rules, create-world settings, save metadata, world/server lists.
+- Main smoke: main.blood prints full boot/menu/world flow.
+
+Not yet native-rendered (needs C6/C7 native DX11/Win32/audio/font/texture path + toolchain):
+- Real Win32 window + DX11 renderer, real texture/font atlas decode from local MC jar, real audio playback, real input loop, real chunk meshing/GPU draw, real networking.
+Clean-room only; no Mojang assets/code/jars committed.

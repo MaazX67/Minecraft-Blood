@@ -1,0 +1,26 @@
+# Build outputs
+/dist/
+target/
+*.exe
+*.pdb
+*.obj
+
+# Allow bundled Blood compiler for CI
+!tools/blood/blood.exe
+
+# Local reference captures (may contain Mojang-copyright screenshots)
+.local/
+*.png
+*.jpg
+*.jpeg
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs/temp
+*.log
+tmp/
+temp/

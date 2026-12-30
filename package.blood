@@ -1,0 +1,5 @@
+﻿Package {
+    name: "minecraft_blood"
+    version: "0.1.0"
+    entry: "minecraft_blood_main.main"
+}

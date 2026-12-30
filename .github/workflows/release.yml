@@ -1,0 +1,89 @@
+name: build-release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Show toolchain
+        shell: pwsh
+        run: |
+          clang --version
+          where.exe lld-link
+          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
+          & $blood --version
+
+      - name: Check
+        shell: pwsh
+        run: |
+          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
+          & $blood check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test (VM)
+        shell: pwsh
+        run: |
+          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
+          & $blood test --engine vm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $blood build main.blood -o .\dist\MinecraftBlood.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item .\dist\MinecraftBlood.exe | Select-Object Name,Length,LastWriteTime
+
+      - name: Package release zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item .\dist\MinecraftBlood.exe .\out\MinecraftBlood.exe
+          Copy-Item .\README.md .\out\README.md
+          Copy-Item .\LICENSE .\out\LICENSE
+          Compress-Archive -Path .\out\* -DestinationPath .\MinecraftBlood-windows-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinecraftBlood-windows-x64
+          path: |
+            dist/MinecraftBlood.exe
+            MinecraftBlood-windows-x64.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Minecraft Blood ${{ github.ref_name }}
+          draft: false
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist/MinecraftBlood.exe
+            MinecraftBlood-windows-x64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

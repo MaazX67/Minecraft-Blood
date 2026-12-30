@@ -1,0 +1,33 @@
+﻿namespace minecraft_blood_main
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("========================================\n")?
+        std.sys.Stdio.write_out("  Maazstudio - Minecraft Blood\n")?
+        std.sys.Stdio.write_out("  Java 26.4.1 feel | clean-room replica\n")?
+        std.sys.Stdio.write_out("========================================\n")?
+
+        let g = minecraft_blood.new_full_game()
+        let g = minecraft_blood.flow_loading_to_title(move g)
+        std.sys.Stdio.write_out("[Loading] Maazstudio panorama/menu/assets... OK\n")?
+        std.sys.Stdio.write_out("[Title] Singleplayer/Multiplayer/Realms/Options/Quit\n")?
+        std.sys.Stdio.write_out("[Welcome] Narrator OFF / Music & Sounds / Accessibility / Language / Continue\n")?
+
+        let g = minecraft_blood.flow_start_flat_survival(move g)
+        std.sys.Stdio.write_out("[World] Flat grass loaded (Survival, Normal)\n")?
+        std.sys.Stdio.write_out("HUD: ")?
+        std.sys.Stdio.write_out(minecraft_blood.hud_line(g.session.app.hud))?
+        std.sys.Stdio.write_out("\n")?
+        std.sys.Stdio.write_out("Camera: F5 cycle ready | Hand/HUD/Hotbar/Mobs/Combat/Blocks OK\n")?
+
+        let g = minecraft_blood.flow_enter_nether(move g)
+        std.sys.Stdio.write_out("[Portal] Nether lit + entered\n")?
+        let g = minecraft_blood.flow_enter_end(move g)
+        std.sys.Stdio.write_out("[Portal] 12 Eyes placed, End portal opened, entered The End\n")?
+        let g = minecraft_blood.flow_defeat_dragon(move g)
+        std.sys.Stdio.write_out("[Boss] Ender Dragon defeated -> Credits\n")?
+        std.sys.Stdio.write_out("Studio: Maazstudio - Minecraft Blood (clean-room replica)\n")?
+        std.sys.Stdio.write_out("Done.\n")?
+    }
+    0
+}
