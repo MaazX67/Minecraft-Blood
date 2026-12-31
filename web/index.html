@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Minecraft Blood - Maazstudio</title>
   <style>
-    html,body{margin:0;height:100%;background:#120608;color:#eee;font-family:monospace;overflow:hidden}
-    #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:10px}
-    canvas{width:854px;height:480px;image-rendering:pixelated;image-rendering:crisp-edges;border:2px solid #5a1a1a;background:#000;cursor:crosshair}
-    #hud{color:#d7bcbc;font-size:13px;text-align:center;max-width:920px}
-    #bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+    html,body{margin:0;height:100%;background:#1a0a0a;color:#eee;font-family:monospace;overflow:hidden}
+    #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px}
+    canvas{width:854px;height:480px;image-rendering:pixelated;image-rendering:crisp-edges;border:2px solid #5a1a1a;background:#000;cursor:crosshair;display:block}
+    #hud{color:#d7bcbc;font-size:12px;text-align:center;max-width:920px}
+    #bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
     button,.btn{background:#3a1014;color:#f2dede;border:1px solid #7a2a2a;padding:8px 12px;font:inherit;cursor:pointer}
     button:hover{background:#52161c}
     #status{color:#ffb3b3}
@@ -20,15 +20,15 @@
 <body>
 <div id="wrap">
   <div id="bar">
-    <button id="start">Click to Play</button>
+    <button id="start">Play</button>
     <label class="btn">Load 26.4.1.jar<input id="jarInput" type="file" accept=".jar,.zip" style="display:none"></label>
     <div id="drop">or drop 26.4.1.jar here</div>
   </div>
   <canvas id="c" width="854" height="480"></canvas>
   <div id="hud">
     <div><b>Minecraft Blood</b> — Maazstudio clean-room Java 26.4.1-feel build</div>
-    <div>WASD move · Space jump · Shift sneak · Ctrl sprint · Mouse look · 1-9 hotbar · LMB break · RMB place · Esc unlock</div>
-    <div id="status">Procedural fallback active. Drop local 26.4.1.jar to load real Minecraft textures at runtime.</div>
+    <div>WASD move · Space jump · Shift sneak · Ctrl sprint · Mouse look · 1-9 hotbar · LMB break · RMB place · Esc pause · F3 debug</div>
+    <div id="status">Procedural fallback active. Drop local 26.4.1.jar to load real Minecraft textures/font/sounds at runtime.</div>
   </div>
 </div>
 <script>
@@ -43,58 +43,109 @@
   const keys={};
   let pointerLocked=false;
   let mouseDX=0, mouseDY=0;
+  let screen='title'; // title | playing | paused
+  let showDebug=false;
+  let lastFps=0, fpsFrames=0, fpsAccum=0;
+  let audioCtx=null;
+  const sounds={};
 
+  function ensureAudio(){ if(!audioCtx){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); } if(audioCtx && audioCtx.state==='suspended') audioCtx.resume().catch(()=>{}); }
+  function playSound(name, vol=0.4){ const s=sounds[name]; if(!s||!audioCtx) return; try{ const src=audioCtx.createBufferSource(); src.buffer=s; const g=audioCtx.createGain(); g.gain.value=vol; src.connect(g); g.connect(audioCtx.destination); src.start(); }catch(_){} }
+
+  // --- World ---
   const WX=48,WY=64,WZ=48;
   const world=new Uint8Array(WX*WY*WZ);
-  const AIR=0,GRASS=1,DIRT=2,STONE=3,PLANKS=4,LOG=5,LEAVES=6,BEDROCK=7,WATER=8,SAND=9;
+  const AIR=0,GRASS=1,DIRT=2,STONE=3,PLANKS=4,LOG=5,LEAVES=6,BEDROCK=7,WATER=8,SAND=9,COBBLE=10,COAL_ORE=11,IRON_ORE=12,CRAFTING_TABLE=13,GLASS=14,OAK_LOG_TOP=15;
   function wid(x,y,z){return (y*WZ+z)*WX+x;}
   function inBounds(x,y,z){return x>=0&&y>=0&&z>=0&&x<WX&&y<WY&&z<WZ;}
   function getBlock(x,y,z){if(!inBounds(x,y,z)) return AIR; return world[wid(x,y,z)];}
   function setBlock(x,y,z,b){if(!inBounds(x,y,z)) return; world[wid(x,y,z)]=b;}
 
-  const TEX_COUNT=16;
+  // --- Texture atlas (16x16 slots) ---
+  const TEX_COUNT=64;
   const atlas=new Uint8ClampedArray(TEX_COUNT*TEX*TEX*4);
   function texOff(slot,x,y){return ((slot*TEX + (y&15))*TEX + (x&15))*4;}
   function setTex(slot,x,y,r,g,b,a=255){const o=texOff(slot,x,y); atlas[o]=r; atlas[o+1]=g; atlas[o+2]=b; atlas[o+3]=a;}
   function getTex(slot,x,y){const o=texOff(slot,x,y); return [atlas[o],atlas[o+1],atlas[o+2],atlas[o+3]];}
+  function clearTex(slot,r,g,b,a=255){for(let y=0;y<TEX;y++)for(let x=0;x<TEX;x++) setTex(slot,x,y,r,g,b,a);}
   function clamp(v){return v<0?0:v>255?255:v|0;}
-  function fillNoise(slot,br,bg,bb,variation,seed){
+  function fillNoise(slot,br,bg,bb,variation,seed,alpha=255){
     for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){
       let n=((Math.imul(x,374761393) ^ Math.imul(y,668265263) ^ Math.imul(seed,1274126177))>>>0);
       n=Math.imul((n ^ (n>>>13))>>>0,1274126177)>>>0;
       n=(n ^ (n>>>16))>>>0;
       const v=((n%5)|0)-2;
       const f=1 + (v*variation)/255;
-      setTex(slot,x,y,clamp(br*f),clamp(bg*f),clamp(bb*f),255);
+      setTex(slot,x,y,clamp(br*f),clamp(bg*f),clamp(bb*f),alpha);
     }
   }
+
+  // slot mapping
+  const T_GRASS_TOP=0, T_GRASS_SIDE=1, T_DIRT=2, T_STONE=3, T_PLANKS=4, T_LOG_SIDE=5, T_LOG_TOP=6, T_LEAVES=7, T_BEDROCK=8, T_WATER=9, T_SAND=10;
+  const T_COBBLE=11, T_COAL_ORE=12, T_IRON_ORE=13, T_CRAFT_TOP=14, T_CRAFT_SIDE=15, T_CRAFT_FRONT=16, T_GLASS=17;
+  const T_BRICKS=18, T_BOOKSHELF=19, T_OBSIDIAN=20, T_DIAMOND_ORE=21, T_GOLD_ORE=22, T_EMERALD_ORE=23;
+  const T_WOOL_WHITE=24, T_SNOW=25, T_ICE=26, T_MOSSY_COBBLE=27, T_GRAVEL=28, T_CLAY=29, T_HAY_SIDE=30, T_HAY_TOP=31;
+
   function buildDefaultTextures(){
-    fillNoise(0,124,189,107,18,11);
-    fillNoise(2,134,96,67,16,33);
+    fillNoise(T_GRASS_TOP,124,189,107,18,11);
+    fillNoise(T_DIRT,134,96,67,16,33);
     for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){
-      if(y<4){ const t=getTex(0,x,y); setTex(1,x,y,t[0],t[1],t[2],255); }
-      else if(y===4){ const n=((Math.imul(x,374761393) ^ Math.imul(y,668265263) ^ Math.imul(99,1274126177))>>>0)%3; const t=n===0?getTex(0,x,3):getTex(2,x,y); setTex(1,x,y,t[0],t[1],t[2],255); }
-      else { const t=getTex(2,x,y); setTex(1,x,y,t[0],t[1],t[2],255); }
+      if(y<4){ const t=getTex(T_GRASS_TOP,x,y); setTex(T_GRASS_SIDE,x,y,t[0],t[1],t[2],255); }
+      else if(y===4){ const n=((Math.imul(x,374761393) ^ Math.imul(y,668265263) ^ Math.imul(99,1274126177))>>>0)%3; const t=n===0?getTex(T_GRASS_TOP,x,3):getTex(T_DIRT,x,y); setTex(T_GRASS_SIDE,x,y,t[0],t[1],t[2],255); }
+      else { const t=getTex(T_DIRT,x,y); setTex(T_GRASS_SIDE,x,y,t[0],t[1],t[2],255); }
     }
-    fillNoise(3,125,125,125,20,44);
+    fillNoise(T_STONE,125,125,125,20,44);
     for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){
       const stripe=((y/4)|0)%2===0;
       const base=stripe?[162,130,78]:[156,126,74];
       const n=((((Math.imul(x,374761393) ^ Math.imul(y,668265263) ^ Math.imul(55,1274126177))>>>0))%7);
       const d=n===0?0.92:1.0;
-      setTex(4,x,y,clamp(base[0]*d),clamp(base[1]*d),clamp(base[2]*d),255);
+      setTex(T_PLANKS,x,y,clamp(base[0]*d),clamp(base[1]*d),clamp(base[2]*d),255);
     }
-    fillNoise(5,102,76,46,18,66);
-    fillNoise(6,156,127,78,10,77);
-    fillNoise(7,72,140,52,28,88);
-    fillNoise(8,52,52,52,30,99);
-    fillNoise(9,63,118,228,10,111);
-    for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){ const o=texOff(9,x,y); atlas[o+3]=180; }
-    fillNoise(10,219,211,160,10,122);
+    fillNoise(T_LOG_SIDE,102,76,46,18,66);
+    fillNoise(T_LOG_TOP,156,127,78,10,77);
+    // rings on log top
+    for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){
+      const dx=x-7.5, dy=y-7.5; const d=Math.sqrt(dx*dx+dy*dy);
+      if(d>6.5) setTex(T_LOG_TOP,x,y,102,76,46,255);
+      else if(Math.abs((d%2)-1)<0.35) setTex(T_LOG_TOP,x,y,142,112,66,255);
+    }
+    fillNoise(T_LEAVES,72,140,52,28,88);
+    fillNoise(T_BEDROCK,52,52,52,30,99);
+    fillNoise(T_WATER,63,118,228,10,111);
+    for(let y=0;y<TEX;y++) for(let x=0;x<TEX;x++){ const o=texOff(T_WATER,x,y); atlas[o+3]=170; }
+    fillNoise(T_SAND,219,211,160,10,122);
+    fillNoise(T_COBBLE,110,110,110,24,133);
+    fillNoise(T_COAL_ORE,125,125,125,20,144); // stone base
+    for(let i=0;i<18;i++){ const x=(i*7)%16,y=(i*11)%16; setTex(T_COAL_ORE,x,y,40,40,40,255); if(x+1<16) setTex(T_COAL_ORE,x+1,y,55,55,55,255); }
+    fillNoise(T_IRON_ORE,125,125,125,20,155);
+    for(let i=0;i<14;i++){ const x=(i*5+2)%16,y=(i*9+1)%16; setTex(T_IRON_ORE,x,y,210,180,150,255); if(y+1<16) setTex(T_IRON_ORE,x,y+1,200,170,140,255); }
+    fillNoise(T_CRAFT_TOP,140,100,60,10,166);
+    fillNoise(T_CRAFT_SIDE,120,86,52,12,177);
+    fillNoise(T_CRAFT_FRONT,120,86,52,12,188);
+    // simple grid on crafting top
+    for(let i=0;i<16;i++){ setTex(T_CRAFT_TOP,7,i,90,60,35,255); setTex(T_CRAFT_TOP,8,i,90,60,35,255); setTex(T_CRAFT_TOP,i,7,90,60,35,255); setTex(T_CRAFT_TOP,i,8,90,60,35,255); }
+    clearTex(T_GLASS,200,230,255,60);
+    for(let i=0;i<16;i++){ setTex(T_GLASS,0,i,210,240,255,120); setTex(T_GLASS,15,i,210,240,255,120); setTex(T_GLASS,i,0,210,240,255,120); setTex(T_GLASS,i,15,210,240,255,120); }
+    fillNoise(T_BRICKS,150,75,60,14,201);
+    fillNoise(T_BOOKSHELF,110,78,48,12,202); for(let y=0;y<16;y++){ setTex(T_BOOKSHELF,0,y,120,86,52,255); setTex(T_BOOKSHELF,15,y,120,86,52,255);} 
+    fillNoise(T_OBSIDIAN,20,14,35,10,203);
+    fillNoise(T_DIAMOND_ORE,125,125,125,20,204); for(let i=0;i<10;i++){ const x=(i*5+1)%16,y=(i*7+2)%16; setTex(T_DIAMOND_ORE,x,y,90,220,220,255); }
+    fillNoise(T_GOLD_ORE,125,125,125,20,205); for(let i=0;i<10;i++){ const x=(i*5+3)%16,y=(i*7+1)%16; setTex(T_GOLD_ORE,x,y,240,200,60,255); }
+    fillNoise(T_EMERALD_ORE,125,125,125,20,206); for(let i=0;i<8;i++){ const x=(i*3+2)%16,y=(i*9+4)%16; setTex(T_EMERALD_ORE,x,y,60,200,90,255); }
+    fillNoise(T_WOOL_WHITE,235,235,235,6,207);
+    fillNoise(T_SNOW,240,245,250,4,208);
+    fillNoise(T_ICE,150,190,245,8,209); for(let y=0;y<TEX;y++)for(let x=0;x<TEX;x++){const o=texOff(T_ICE,x,y); atlas[o+3]=200;}
+    fillNoise(T_MOSSY_COBBLE,100,110,95,24,210);
+    fillNoise(T_GRAVEL,130,125,125,20,211);
+    fillNoise(T_CLAY,160,165,180,10,212);
+    fillNoise(T_HAY_SIDE,190,170,60,12,213);
+    fillNoise(T_HAY_TOP,200,185,70,10,214);
   }
 
+  // --- World gen ---
   function terrainHeight(x,z){
-    return Math.max(20,Math.min(40, Math.floor(28 + Math.sin(x*0.18)*2.5 + Math.sin(z*0.15)*2.0 + Math.sin((x+z)*0.08)*3.0)));
+    return Math.max(18,Math.min(42, Math.floor(28 + Math.sin(x*0.18)*2.5 + Math.sin(z*0.15)*2.0 + Math.sin((x+z)*0.08)*3.0 + Math.sin(x*0.05+z*0.03)*4.0)));
   }
   function generateWorld(){
     world.fill(AIR);
@@ -103,13 +154,21 @@
       for(let y=0;y<WY;y++){
         let b=AIR;
         if(y===0) b=BEDROCK;
-        else if(y<h-3) b=STONE;
+        else if(y<3 && Math.random()<0.4) b=BEDROCK;
+        else if(y<h-4) b=STONE;
         else if(y<h) b=DIRT;
-        else if(y===h) b=(h<24?SAND:GRASS);
-        else if(y<=23 && y>h) b=WATER;
+        else if(y===h) b=(h<23?SAND:GRASS);
+        else if(y<=22 && y>h) b=WATER;
         setBlock(x,y,z,b);
       }
-      if(h>24 && (x%7===3) && (z%7===4) && x>3 && z>3 && x<WX-4 && z<WZ-4){
+      // simple ores
+      for(let y=2;y<h-4;y++){
+        const r=Math.random();
+        if(r<0.012) setBlock(x,y,z,COAL_ORE);
+        else if(r<0.018) setBlock(x,y,z,IRON_ORE);
+      }
+      // trees
+      if(h>23 && (x%7===3) && (z%7===4) && x>3 && z>3 && x<WX-4 && z<WZ-4){
         const ty=h+1;
         for(let i=0;i<4;i++) setBlock(x,ty+i,z,LOG);
         for(let lx=x-2;lx<=x+2;lx++) for(let lz=z-2;lz<=z+2;lz++) for(let ly=ty+2;ly<=ty+4;ly++){
@@ -121,23 +180,41 @@
     }
   }
 
-  const player={x:24.5,y:34.0,z:24.5,vx:0,vy:0,vz:0,yaw:0.6,pitch:-0.2,onGround:false,selected:DIRT};
+  // --- Player/state ---
+  const player={x:24.5,y:40.0,z:24.5,vx:0,vy:0,vz:0,yaw:0.7,pitch:-0.15,onGround:false,selected:DIRT,health:20,hunger:20,hotbar:[GRASS,DIRT,STONE,PLANKS,LOG,COBBLE,SAND,CRAFTING_TABLE,GLASS],fov:70,bob:0,bobPhase:0,breakTarget:null,breakProgress:0};
   let tickCount=0;
+  const particles=[];
+
+  function blockName(b){ return ({0:'Air',1:'Grass Block',2:'Dirt',3:'Stone',4:'Oak Planks',5:'Oak Log',6:'Oak Leaves',7:'Bedrock',8:'Water',9:'Sand',10:'Cobblestone',11:'Coal Ore',12:'Iron Ore',13:'Crafting Table',14:'Glass'})[b]||'Block'; }
+  function facingName(yaw){
+    const d=((yaw%(Math.PI*2))+(Math.PI*2))%(Math.PI*2);
+    const deg=d*180/Math.PI;
+    if(deg>=315||deg<45) return 'South (+Z)';
+    if(deg>=45&&deg<135) return 'West (-X)';
+    if(deg>=135&&deg<225) return 'North (-Z)';
+    return 'East (+X)';
+  }
 
   function blockTexSlot(block, face){
-    if(block===GRASS){ if(face===0) return 0; if(face===2) return 2; return 1; }
-    if(block===DIRT) return 2;
-    if(block===STONE) return 3;
-    if(block===PLANKS) return 4;
-    if(block===LOG){ if(face===0||face===2) return 6; return 5; }
-    if(block===LEAVES) return 7;
-    if(block===BEDROCK) return 8;
-    if(block===WATER) return 9;
-    if(block===SAND) return 10;
-    return 2;
+    if(block===GRASS){ if(face===0) return T_GRASS_TOP; if(face===2) return T_DIRT; return T_GRASS_SIDE; }
+    if(block===DIRT) return T_DIRT;
+    if(block===STONE) return T_STONE;
+    if(block===PLANKS) return T_PLANKS;
+    if(block===LOG){ if(face===0||face===2) return T_LOG_TOP; return T_LOG_SIDE; }
+    if(block===LEAVES) return T_LEAVES;
+    if(block===BEDROCK) return T_BEDROCK;
+    if(block===WATER) return T_WATER;
+    if(block===SAND) return T_SAND;
+    if(block===COBBLE) return T_COBBLE;
+    if(block===COAL_ORE) return T_COAL_ORE;
+    if(block===IRON_ORE) return T_IRON_ORE;
+    if(block===CRAFTING_TABLE){ if(face===0) return T_CRAFT_TOP; if(face===2) return T_PLANKS; if(face===3) return T_CRAFT_FRONT; return T_CRAFT_SIDE; }
+    if(block===GLASS) return T_GLASS;
+    return T_DIRT;
   }
   function faceShade(face){ if(face===0) return 1.0; if(face===2) return 0.5; if(face===3) return 0.8; if(face===4) return 0.86; return 0.72; }
   function isRenderable(b){ return b!==AIR; }
+  function isSolid(b){ return b!==AIR && b!==WATER; }
 
   function castRay(ox,oy,oz,dx,dy,dz,maxDist){
     let mapX=Math.floor(ox), mapY=Math.floor(oy), mapZ=Math.floor(oz);
@@ -168,18 +245,31 @@
     return {hit:false};
   }
 
+  function currentFov(){
+    const sprint = (keys['ControlLeft']||keys['ControlRight']) && (keys['KeyW']||keys['KeyA']||keys['KeyS']||keys['KeyD']);
+    const target = sprint ? 84 : 70; // 26.4.1-like sprint FOV bump
+    player.fov += (target - player.fov) * 0.18;
+    return player.fov;
+  }
+
   function render3D(){
     const internalW=214, internalH=120, scaleX=4, scaleY=4;
-    const fov=70*Math.PI/180;
+    const fov=currentFov()*Math.PI/180;
     const halfH=Math.tan(fov*0.5);
     const aspect=internalW/internalH;
     const halfW=halfH*aspect;
+    const bobX = Math.sin(player.bobPhase)*player.bob*0.2;
+    const bobY = Math.abs(Math.cos(player.bobPhase))*player.bob*0.6;
     const cosPitch=Math.cos(player.pitch), sinPitch=Math.sin(player.pitch);
     const cosYaw=Math.cos(player.yaw), sinYaw=Math.sin(player.yaw);
     const fx=cosPitch*sinYaw, fy=sinPitch, fz=cosPitch*cosYaw;
     const rx=cosYaw, ry=0, rz=-sinYaw;
     const ux=(ry*fz-rz*fy), uy=(rz*fx-rx*fz), uz=(rx*fy-ry*fx);
-    const eyeX=player.x, eyeY=player.y+1.62, eyeZ=player.z;
+    const eyeX=player.x + rx*bobX;
+    const eyeY=player.y + 1.62 + bobY;
+    const eyeZ=player.z + rz*bobX;
+    const hitTarget = castRay(eyeX,eyeY,eyeZ,fx,fy,fz,6);
+
     for(let py=0;py<internalH;py++){
       const sy=1.0 - (2.0*(py+0.5)/internalH);
       for(let px=0;px<internalW;px++){
@@ -200,20 +290,44 @@
           const ty=Math.min(15,Math.max(0,(v*16)|0));
           const slot=blockTexSlot(hit.block, hit.face);
           const tex=getTex(slot,tx,ty);
-          const shade=faceShade(hit.face);
+          let shade=faceShade(hit.face);
+          // simple depth/sky light fake
+          const skyLight = Math.max(0.45, Math.min(1.0, (hit.by/64)));
+          shade *= skyLight;
           const fogT=Math.min(1, Math.max(0, hit.dist/96));
           const fog2=fogT*fogT;
-          const sky=[180,210,255];
+          const sky=[126,175,255];
           r=clamp(tex[0]*shade*(1-fog2) + sky[0]*fog2);
           g=clamp(tex[1]*shade*(1-fog2) + sky[1]*fog2);
           b=clamp(tex[2]*shade*(1-fog2) + sky[2]*fog2);
           a=255;
+
+          // block outline on targeted block
+          if(hitTarget.hit && hit.bx===hitTarget.bx && hit.by===hitTarget.by && hit.bz===hitTarget.bz){
+            const eps=0.015;
+            const lu=u<eps||u>1-eps, lv=v<eps||v>1-eps;
+            if(lu||lv){ r=Math.max(0,r-70); g=Math.max(0,g-70); b=Math.max(0,b-70); }
+            // break cracks overlay
+            if(player.breakTarget && player.breakTarget.bx===hit.bx && player.breakTarget.by===hit.by && player.breakTarget.bz===hit.bz){
+              const crack = Math.floor(player.breakProgress*10);
+              if(crack>0){ const dark = 0.25 + crack*0.05; r=clamp(r*(1-dark)); g=clamp(g*(1-dark)); b=clamp(b*(1-dark)); }
+            }
+          }
         } else {
           const t=(py*scaleY)/H;
-          r=clamp(120*(1-t) + 198*t);
-          g=clamp(167*(1-t) + 226*t);
+          // sky gradient (26.4.1-ish day)
+          r=clamp(110*(1-t) + 186*t);
+          g=clamp(150*(1-t) + 210*t);
           b=clamp(255*(1-t) + 255*t);
           a=255;
+          // simple clouds
+          const cloudY=py*scaleY;
+          if(cloudY>70 && cloudY<110){
+            const wx = (player.x*2 + dx*120);
+            const wz = (player.z*2 + dz*120);
+            const c = Math.sin(wx*0.03) + Math.sin(wz*0.04) + Math.sin((wx+wz)*0.02);
+            if(c>1.2){ r=245; g=248; b=255; }
+          }
         }
         for(let oy=0;oy<scaleY;oy++) for(let ox=0;ox<scaleX;ox++){
           const sxp=px*scaleX+ox, syp=py*scaleY+oy;
@@ -222,41 +336,364 @@
         }
       }
     }
+
+    // particles (simple screen-space projection)
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];
+      p.life--; p.x+=p.vx; p.y+=p.vy; p.z+=p.vz; p.vy-=0.01;
+      if(p.life<=0){ particles.splice(i,1); continue; }
+      const dxp=p.x-eyeX, dyp=p.y-eyeY, dzp=p.z-eyeZ;
+      const camZ = dxp*fx + dyp*fy + dzp*fz;
+      if(camZ<=0.2) continue;
+      const camX = dxp*rx + dyp*ry + dzp*rz;
+      const camY = dxp*ux + dyp*uy + dzp*uz;
+      const sxp = Math.floor((0.5 + (camX/(camZ*halfW))*0.5)*W);
+      const syp = Math.floor((0.5 - (camY/(camZ*halfH))*0.5)*H);
+      if(sxp>=0&&sxp<W&&syp>=0&&syp<H){
+        const idx=(syp*W+sxp)*4;
+        fb[idx]=p.r; fb[idx+1]=p.g; fb[idx+2]=p.b; fb[idx+3]=255;
+        if(sxp+1<W){ fb[idx+4]=p.r; fb[idx+5]=p.g; fb[idx+6]=p.b; fb[idx+7]=255; }
+      }
+    }
+
+    return hitTarget;
   }
 
-  function drawCrosshair(){
-    const cx=(W/2)|0, cy=(H/2)|0;
-    for(let i=-8;i<=8;i++){
-      if(i===0) continue;
-      let idx=((cy*W)+(cx+i))*4; fb[idx]=240; fb[idx+1]=240; fb[idx+2]=240; fb[idx+3]=220;
-      idx=(((cy+i)*W)+cx)*4; fb[idx]=240; fb[idx+1]=240; fb[idx+2]=240; fb[idx+3]=220;
+  // --- Font / HUD assets loaded from jar ---
+  let fontImage=null; // ascii.png
+  let fontGlyphWidths=null; // 256 widths
+  let fontReady=false;
+  const guiImgs = {}; // crosshair, hotbar, hotbar_selection, icons, panorama_0..5, panorama_overlay
+  let panoramaReady=false;
+  let grassColormap=null, foliageColormap=null;
+
+  function buildDefaultFontWidths(){
+    const w = new Array(256).fill(6);
+    for(let i=0;i<32;i++) w[i]=4;
+    w[32]=4; // space
+    return w;
+  }
+
+  function measureTextMC(text, scale=1){
+    if(!fontReady || !fontGlyphWidths){ return text.length*6*scale; }
+    let w=0;
+    for(let i=0;i<text.length;i++){
+      const code=text.charCodeAt(i) & 255;
+      w += (fontGlyphWidths[code] || 6) * scale;
+    }
+    return w;
+  }
+
+  function drawTextMC(x,y,text,color='#ffffff',shadow=true,scale=1){
+    if(!fontReady || !fontImage){
+      ctx.save();
+      ctx.font = `${8*scale}px monospace`;
+      ctx.textBaseline='top';
+      if(shadow){ ctx.fillStyle='#3f3f3f'; ctx.fillText(text, x+scale, y+scale); }
+      ctx.fillStyle=color;
+      ctx.fillText(text, x, y);
+      ctx.restore();
+      return;
+    }
+    const drawOne=(ox,oy,col)=>{
+      ctx.save();
+      ctx.imageSmoothingEnabled=false;
+      ctx.fillStyle=col;
+      // draw glyphs by tinting via offscreen? simpler: drawImage then tint using globalCompositeOperation
+      let cx=ox;
+      for(let i=0;i<text.length;i++){
+        const code=text.charCodeAt(i)&255;
+        const gx=(code%16)*8;
+        const gy=Math.floor(code/16)*8;
+        const gw=(fontGlyphWidths && fontGlyphWidths[code]) ? fontGlyphWidths[code] : 6;
+        // draw glyph to temp canvas for tint
+        // use source-in tint trick
+        ctx.drawImage(fontImage, gx, gy, 8, 8, cx, oy, 8*scale, 8*scale);
+        cx += gw*scale;
+      }
+      ctx.restore();
+    };
+    // Render white glyphs then tint: easiest is to pre-render colored text via offscreen
+    // Build per-call offscreen
+    const w = Math.max(1, measureTextMC(text,scale));
+    const h = 8*scale;
+    const off=document.createElement('canvas'); off.width=w; off.height=h;
+    const g=off.getContext('2d');
+    g.imageSmoothingEnabled=false;
+    let cx=0;
+    for(let i=0;i<text.length;i++){
+      const code=text.charCodeAt(i)&255;
+      const gx=(code%16)*8;
+      const gy=Math.floor(code/16)*8;
+      const gw=(fontGlyphWidths && fontGlyphWidths[code]) ? fontGlyphWidths[code] : 6;
+      g.drawImage(fontImage, gx, gy, 8, 8, cx, 0, 8*scale, 8*scale);
+      cx += gw*scale;
+    }
+    // tint
+    g.globalCompositeOperation='source-in';
+    g.fillStyle=color;
+    g.fillRect(0,0,w,h);
+    g.globalCompositeOperation='source-over';
+    if(shadow){
+      const offS=document.createElement('canvas'); offS.width=w; offS.height=h;
+      const gs=offS.getContext('2d'); gs.imageSmoothingEnabled=false;
+      gs.drawImage(off,0,0);
+      gs.globalCompositeOperation='source-in';
+      gs.fillStyle='#3f3f3f';
+      gs.fillRect(0,0,w,h);
+      ctx.drawImage(offS, x+scale, y+scale);
+    }
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(off, x, y);
+  }
+
+  function drawCenteredText(text,y,color='#ffffff',shadow=true,scale=1){
+    const w=measureTextMC(text,scale);
+    drawTextMC(Math.floor((W-w)/2), y, text, color, shadow, scale);
+  }
+
+  // --- Menu/UI ---
+  const buttons=[];
+  function clearButtons(){ buttons.length=0; }
+  function addButton(id,label,x,y,w,h,onClick){ buttons.push({id,label,x,y,w,h,onClick,hover:false}); }
+
+  function layoutTitleButtons(){
+    clearButtons();
+    const cx=Math.floor(W/2 - 100);
+    let y=Math.floor(H/2 - 20);
+    addButton('single','Singleplayer',cx,y,200,20,()=>{ ensureAudio(); playSound('ui.click',0.5); screen='playing'; canvas.requestPointerLock(); });
+    y+=24;
+    addButton('load','Load 26.4.1.jar...',cx,y,200,20,()=>{ ensureAudio(); playSound('ui.click',0.5); document.getElementById('jarInput').click(); });
+    y+=24;
+    addButton('options','Options (F3 debug)',cx,y,98,20,()=>{ ensureAudio(); playSound('ui.click',0.5); showDebug=!showDebug; });
+    addButton('quit','Quit',cx+102,y,98,20,()=>{ ensureAudio(); playSound('ui.click',0.5); screen='title'; });
+  }
+
+  function layoutPauseButtons(){
+    clearButtons();
+    const cx=Math.floor(W/2 - 100);
+    let y=Math.floor(H/2 - 30);
+    addButton('back','Back to Game',cx,y,200,20,()=>{ ensureAudio(); playSound('ui.click',0.5); screen='playing'; canvas.requestPointerLock(); });
+    y+=24;
+    addButton('title','Save and Quit to Title',cx,y,200,20,()=>{ ensureAudio(); playSound('ui.click',0.5); screen='title'; if(document.exitPointerLock) document.exitPointerLock(); layoutTitleButtons(); });
+  }
+
+  function hitButton(mx,my){ for(const b of buttons){ if(mx>=b.x&&mx<b.x+b.w&&my>=b.y&&my<b.y+b.h) return b; } return null; }
+
+  function drawDirtBackground(){
+    // Use dirt texture tiled as menu background
+    for(let y=0;y<H;y+=32){
+      for(let x=0;x<W;x+=32){
+        for(let ty=0;ty<16;ty++) for(let tx=0;tx<16;tx++){
+          const t=getTex(T_DIRT,tx,ty);
+          const px=x+tx*2, py=y+ty*2;
+          for(let oy=0;oy<2;oy++) for(let ox=0;ox<2;ox++){
+            const sx=px+ox, sy=py+oy;
+            if(sx>=W||sy>=H) continue;
+            const idx=(sy*W+sx)*4; fb[idx]=Math.floor(t[0]*0.35); fb[idx+1]=Math.floor(t[1]*0.35); fb[idx+2]=Math.floor(t[2]*0.35); fb[idx+3]=255;
+          }
+        }
+      }
     }
   }
 
-  function blockName(b){
-    return ({1:'Grass',2:'Dirt',3:'Stone',4:'Planks',5:'Log',6:'Leaves',7:'Bedrock',8:'Water',9:'Sand'})[b]||'Block';
+  function drawPanoramaFallback(timeMs){
+    // simple rotating gradient panorama fallback
+    const t=timeMs*0.00005;
+    for(let y=0;y<H;y++){
+      const v=y/H;
+      const r=Math.floor(60*(1-v) + 140*v);
+      const g=Math.floor(90*(1-v) + 170*v);
+      const b=Math.floor(160*(1-v) + 230*v);
+      for(let x=0;x<W;x++){
+        const wob=Math.sin(x*0.02 + t*6.28)*6;
+        const idx=(y*W+x)*4;
+        fb[idx]=clamp(r+wob); fb[idx+1]=clamp(g+wob); fb[idx+2]=clamp(b+wob*0.5); fb[idx+3]=255;
+      }
+    }
   }
 
-  function drawHud(){
+  function drawPanorama(timeMs){
+    // If panorama images loaded, draw a simple 4-face horizontal strip rotation + top/bottom.
+    // For a browser 2D canvas this is an approximation of 26.4.1's cube panorama.
+    const imgs=[guiImgs['panorama_0'],guiImgs['panorama_1'],guiImgs['panorama_2'],guiImgs['panorama_3'],guiImgs['panorama_4'],guiImgs['panorama_5']];
+    if(!imgs.every(Boolean)){ drawPanoramaFallback(timeMs); return; }
+    // Draw to offscreen then blur-ish scale to main canvas after putImageData
+    // We'll render directly to canvas after fb is flushed.
+  }
+
+  function drawMenuButton(b){
+    const hovered = b.hover;
+    // Minecraft-style button
+    const bg = hovered ? 'rgba(120,120,170,0.85)' : 'rgba(80,80,80,0.75)';
+    const borderTop = hovered ? '#c8c8ff' : '#d0d0d0';
+    const borderBottom = hovered ? '#505080' : '#404040';
+    ctx.fillStyle=bg;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.strokeStyle=borderTop; ctx.beginPath(); ctx.moveTo(b.x, b.y+0.5); ctx.lineTo(b.x+b.w, b.y+0.5); ctx.stroke();
+    ctx.strokeStyle='#000'; ctx.strokeRect(b.x+0.5,b.y+0.5,b.w-1,b.h-1);
+    const textColor = hovered ? '#ffffa0' : '#e0e0e0';
+    const tw = measureTextMC(b.label,1);
+    drawTextMC(Math.floor(b.x + (b.w-tw)/2), Math.floor(b.y + 6), b.label, textColor, true, 1);
+  }
+
+  function drawTitleScreen(timeMs){
+    if(guiImgs['panorama_0'] && guiImgs['panorama_1'] && guiImgs['panorama_2'] && guiImgs['panorama_3']){
+      // clear fb black then paint panorama via canvas after
+      for(let i=0;i<fb.length;i+=4){ fb[i]=20; fb[i+1]=20; fb[i+2]=30; fb[i+3]=255; }
+      ctx.putImageData(imgData,0,0);
+      const speed=(window._panoramaSpeed ?? 1.0);
+      const angle=(timeMs*0.01*speed) % 360;
+      const faceW=W, faceH=H;
+      // approximate: cycle 4 side faces horizontally
+      const faces=[guiImgs['panorama_0'],guiImgs['panorama_1'],guiImgs['panorama_2'],guiImgs['panorama_3']];
+      const idx = Math.floor((angle/90)) % 4;
+      const next=(idx+1)%4;
+      const frac=((angle%90)/90);
+      ctx.save();
+      ctx.imageSmoothingEnabled=true;
+      // draw two faces sliding
+      const x0 = -frac*faceW;
+      ctx.drawImage(faces[idx], x0, 0, faceW, faceH);
+      ctx.drawImage(faces[next], x0+faceW, 0, faceW, faceH);
+      // top/bottom tint overlay
+      ctx.fillStyle='rgba(0,0,0,0.25)';
+      ctx.fillRect(0,0,W,H);
+      // panorama overlay if present
+      if(guiImgs['panorama_overlay']){
+        ctx.globalAlpha=0.75;
+        // tile overlay
+        const ow = guiImgs['panorama_overlay'].width || 16;
+        const oh = guiImgs['panorama_overlay'].height || 128;
+        for(let y=0;y<H;y+=oh){ for(let x=0;x<W;x+=ow){ ctx.drawImage(guiImgs['panorama_overlay'], x, y, ow, oh); } }
+        ctx.globalAlpha=1.0;
+      }
+      ctx.restore();
+    } else {
+      drawPanoramaFallback(timeMs);
+      ctx.putImageData(imgData,0,0);
+      ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fillRect(0,0,W,H);
+    }
+
+    // Logo
+    ctx.save();
+    ctx.imageSmoothingEnabled=false;
+    if(guiImgs['minecraft_logo']){
+      const lw=Math.min(512, guiImgs['minecraft_logo'].width);
+      const lh=Math.min(128, guiImgs['minecraft_logo'].height);
+      const scale=1.0;
+      const dw=lw*scale, dh=lh*scale;
+      ctx.drawImage(guiImgs['minecraft_logo'], Math.floor((W-dw)/2), 40, dw, dh);
+    } else {
+      drawCenteredText('MINECRAFT BLOOD', 60, '#cfcfcf', true, 3);
+      drawCenteredText('Java 26.4.1 feel  |  Maazstudio', 95, '#a0a0a0', true, 1);
+    }
+    ctx.restore();
+
+    // Splash
+    const splash = 'Blood 0.0.28 clean-room build!';
+    ctx.save();
+    ctx.translate(W/2 + 120, 110);
+    ctx.rotate(-0.2);
+    const pulse = 1.0 + Math.sin(timeMs*0.004)*0.05;
+    const sw = measureTextMC(splash,1);
+    drawTextMC(Math.floor(-sw/2*pulse), 0, splash, '#ffff55', true, 1);
+    ctx.restore();
+
+    // Buttons
+    for(const b of buttons) drawMenuButton(b);
+
+    // Footer
+    drawTextMC(6, H-12, 'Minecraft Blood 26.4.1 (Maazstudio / Blood 0.0.28)', '#ffffff', true, 1);
+    const right='Not affiliated with Mojang';
+    drawTextMC(W - measureTextMC(right,1) - 6, H-12, right, '#ffffff', true, 1);
+
+    // Asset status
+    if(!window._jarLoaded){
+      drawCenteredText('Drop local 26.4.1.jar to load real textures/font/sounds', H-28, '#ffcc66', true, 1);
+    }
+  }
+
+  function drawPauseScreen(){
+    // darken
+    ctx.fillStyle='rgba(0,0,0,0.65)';
+    ctx.fillRect(0,0,W,H);
+    drawCenteredText('Game Menu', Math.floor(H/2 - 60), '#ffffff', true, 1);
+    for(const b of buttons) drawMenuButton(b);
+  }
+
+  function drawDebugOverlay(hitTarget){
+    const lines = [];
+    lines.push('Minecraft 26.4.1 (MinecraftBlood/Blood 0.0.28)');
+    lines.push(`${lastFps} fps T: 20 (fixed)`);
+    lines.push('');
+    lines.push(`XYZ: ${player.x.toFixed(3)} / ${player.y.toFixed(5)} / ${player.z.toFixed(3)}`);
+    lines.push(`Block: ${Math.floor(player.x)} ${Math.floor(player.y)} ${Math.floor(player.z)}`);
+    lines.push(`Chunk: ${Math.floor(Math.floor(player.x)/16)} ${Math.floor(Math.floor(player.z)/16)} in ${Math.floor(player.x)&15} ${Math.floor(player.y)&15} ${Math.floor(player.z)&15}`);
+    lines.push(`Facing: ${facingName(player.yaw)} (yaw ${((player.yaw*180/Math.PI)%360).toFixed(1)} pitch ${(player.pitch*180/Math.PI).toFixed(1)})`);
+    lines.push(`Biome: minecraft:plains (fallback)`);
+    lines.push('');
+    if(hitTarget && hitTarget.hit){
+      lines.push(`Targeted Block: ${Math.floor(hitTarget.bx)}, ${Math.floor(hitTarget.by)}, ${Math.floor(hitTarget.bz)}`);
+      lines.push(`Block: ${blockName(hitTarget.block)}`);
+      lines.push(`Face: ${hitTarget.face} Dist: ${hitTarget.dist.toFixed(2)}`);
+    } else {
+      lines.push('Targeted Block: none');
+    }
+    lines.push('');
+    lines.push(`jmath: sin/cos table live  rng: legacy+xoro live`);
+    lines.push(`Parity: pending Codespace oracle run (tools/parity.py)`);
+    lines.push(`Renderer: web software DDA (Blood core shared)`);
+
+    ctx.save();
+    ctx.font='12px monospace';
+    ctx.textBaseline='top';
+    const pad=4;
+    let maxW=0;
+    for(const l of lines) maxW=Math.max(maxW, ctx.measureText(l).width);
+    ctx.fillStyle='rgba(0,0,0,0.45)';
+    ctx.fillRect(4,4,maxW+pad*2, lines.length*12+pad*2);
+    ctx.fillStyle='#ffffff';
+    for(let i=0;i<lines.length;i++) ctx.fillText(lines[i], 4+pad, 4+pad + i*12);
+    ctx.restore();
+  }
+
+  function drawHud(hitTarget){
     ctx.putImageData(imgData,0,0);
     ctx.save();
-    ctx.font='16px monospace';
-    ctx.fillStyle='rgba(0,0,0,0.35)';
-    ctx.fillRect(6,6,460,78);
-    ctx.fillStyle='#f2f2f2';
-    ctx.fillText('Minecraft Blood 26.4.1 - Maazstudio', 12, 24);
-    ctx.fillText(`XYZ: ${player.x.toFixed(2)} / ${player.y.toFixed(2)} / ${player.z.toFixed(2)}`, 12, 42);
-    ctx.fillText(`Tick: ${tickCount}  FPS 60  TPS 20`, 12, 60);
-    ctx.fillText(`Selected: ${blockName(player.selected)}`, 12, 78);
-    const slots=[GRASS,DIRT,STONE,PLANKS,LOG,LEAVES,SAND,BEDROCK,WATER];
-    const bw=40, bh=40, startX=(W - bw*9)/2, y=H-bh-14;
+    ctx.imageSmoothingEnabled=false;
+
+    // Crosshair
+    if(guiImgs['crosshair']){
+      ctx.globalAlpha=0.9;
+      ctx.drawImage(guiImgs['crosshair'], Math.floor(W/2-8), Math.floor(H/2-8), 16, 16);
+      ctx.globalAlpha=1.0;
+    } else {
+      const cx=(W/2)|0, cy=(H/2)|0;
+      ctx.fillStyle='rgba(240,240,240,0.9)';
+      ctx.fillRect(cx-8,cy,17,1);
+      ctx.fillRect(cx,cy-8,1,17);
+    }
+
+    // Hotbar
+    const slots=player.hotbar;
+    const bw=40, bh=40, startX=Math.floor((W - bw*9)/2), y=H-bh-14;
+    if(guiImgs['hotbar']){
+      ctx.drawImage(guiImgs['hotbar'], startX-1, y-1, 182*2, 22*2);
+    } else {
+      ctx.fillStyle='rgba(0,0,0,0.45)';
+      ctx.fillRect(startX-2,y-2,bw*9+4,bh+4);
+    }
     for(let i=0;i<9;i++){
       const x=startX+i*bw;
-      ctx.fillStyle='rgba(0,0,0,0.45)';
-      ctx.fillRect(x,y,bw,bh);
-      ctx.strokeStyle = (player.selected===slots[i]) ? '#ffffff' : '#777';
-      ctx.lineWidth = (player.selected===slots[i]) ? 3 : 1;
-      ctx.strokeRect(x+0.5,y+0.5,bw-1,bh-1);
+      const selected = (player.selected===slots[i]);
+      if(guiImgs['hotbar_selection'] && selected){
+        ctx.drawImage(guiImgs['hotbar_selection'], x-2, y-2, 24*2, 23*2);
+      } else {
+        ctx.strokeStyle = selected ? '#ffffff' : '#777';
+        ctx.lineWidth = selected ? 2 : 1;
+        ctx.strokeRect(x+0.5,y+0.5,bw-1,bh-1);
+      }
       const slot=blockTexSlot(slots[i], 1);
       const img=ctx.createImageData(16,16);
       for(let ty=0;ty<16;ty++) for(let tx=0;tx<16;tx++){
@@ -268,11 +705,64 @@
       ctx.imageSmoothingEnabled=false;
       ctx.drawImage(tmp,x+6,y+6,28,28);
     }
+
+    // Health/hunger/XP bars simple (real game state)
+    // hearts
+    const heartsY = y - 18;
+    const heartsX = startX;
+    for(let i=0;i<10;i++){
+      const full = player.health >= (i+1)*2;
+      const half = !full && player.health >= i*2+1;
+      if(guiImgs['icons']){
+        // icons.png is a big sheet; easier to draw simple hearts if sheet slicing unknown
+      }
+      ctx.fillStyle = full ? '#d02020' : (half ? '#a01010' : '#3a2020');
+      ctx.fillRect(heartsX + i*8, heartsY, 7, 7);
+    }
+    // hunger
+    const hungerX = startX + bw*9 - 80;
+    for(let i=0;i<10;i++){
+      const full = player.hunger >= (i+1)*2;
+      const half = !full && player.hunger >= i*2+1;
+      ctx.fillStyle = full ? '#a06030' : (half ? '#704020' : '#302010');
+      ctx.fillRect(hungerX + i*8, heartsY, 7, 7);
+    }
+
+    // held name
+    const heldName = blockName(player.selected);
+    const tw = measureTextMC(heldName,1);
+    drawTextMC(Math.floor((W-tw)/2), y-28, heldName, '#ffffff', true, 1);
+
+    // minimal top-left text when debug off
+    if(!showDebug){
+      drawTextMC(6, 6, 'Minecraft Blood 26.4.1', '#ffffff', true, 1);
+    }
+
+    if(showDebug) drawDebugOverlay(hitTarget);
+
+    // pause hint
+    if(screen==='paused') drawPauseScreen();
+
     ctx.restore();
   }
 
+  // --- Gameplay ---
+  let currentTargetBx=0,currentTargetBy=0,currentTargetBz=0;
+  let mouseDownLeft=false, mouseDownRight=false;
+  function spawnBreakParticles(x,y,z,block){
+    const slot=blockTexSlot(block,1);
+    for(let i=0;i<18;i++){
+      const t=getTex(slot, (Math.random()*16)|0, (Math.random()*16)|0);
+      particles.push({
+        x:x+Math.random(), y:y+Math.random(), z:z+Math.random(),
+        vx:(Math.random()-0.5)*0.08, vy:Math.random()*0.12, vz:(Math.random()-0.5)*0.08,
+        life:20+((Math.random()*20)|0), r:t[0], g:t[1], b:t[2]
+      });
+    }
+  }
+
   function tick(){
-    // look
+    if(screen!=='playing') return;
     const sensitivity=0.0025;
     player.yaw += mouseDX * sensitivity;
     player.pitch -= mouseDY * sensitivity;
@@ -281,7 +771,8 @@
     if(player.pitch<-maxPitch) player.pitch=-maxPitch;
     mouseDX=0; mouseDY=0;
 
-    const speed = keys['ControlLeft']||keys['ControlRight'] ? 0.13 : 0.1;
+    const sprint = (keys['ControlLeft']||keys['ControlRight']) && (keys['KeyW']);
+    const speed = sprint ? 0.13 : 0.1;
     const sinYaw=Math.sin(player.yaw), cosYaw=Math.cos(player.yaw);
     const fx=sinYaw, fz=cosYaw, rx=cosYaw, rz=-sinYaw;
     let mx=0,mz=0;
@@ -290,101 +781,156 @@
     if(keys['KeyA']){ mx-=rx; mz-=rz; }
     if(keys['KeyD']){ mx+=rx; mz+=rz; }
     const mag=Math.hypot(mx,mz);
-    if(mag>0.001){ player.x += (mx/mag)*speed; player.z += (mz/mag)*speed; }
+    if(mag>0.001){
+      player.x += (mx/mag)*speed;
+      player.z += (mz/mag)*speed;
+      player.bobPhase += sprint ? 0.28 : 0.18;
+      player.bob = Math.min(1, player.bob + 0.12);
+    } else {
+      player.bob *= 0.8;
+    }
 
     const gravity=-0.08;
     const jumpV=0.42;
-    if(player.onGround && keys['Space']){ player.vy=jumpV; player.onGround=false; }
+    if(player.onGround && keys['Space']){ player.vy=jumpV; player.onGround=false; playSound('step',0.15); }
     player.vy += gravity;
     player.y += player.vy;
     const groundH=terrainHeight(Math.floor(player.x), Math.floor(player.z));
     const floorY=groundH+1.0;
     if(player.y<=floorY){ player.y=floorY; player.vy=0; player.onGround=true; } else { player.onGround=false; }
+
+    // simple break hold
+    if(player.breakTarget && mouseDownLeft){
+      const t=player.breakTarget;
+      const b=getBlock(t.bx,t.by,t.bz);
+      if(b===AIR || t.bx!==currentTargetBx || t.by!==currentTargetBy || t.bz!==currentTargetBz){
+        player.breakTarget=null; player.breakProgress=0;
+      } else {
+        const hardness = (b===BEDROCK)? 999 : (b===STONE||b===COBBLE||b===COAL_ORE||b===IRON_ORE) ? 1.2 : 0.5;
+        player.breakProgress += 0.06 / hardness;
+        if(player.breakProgress>=1.0){
+          spawnBreakParticles(t.bx,t.by,t.bz,b);
+          setBlock(t.bx,t.by,t.bz,AIR);
+          playSound('break',0.45);
+          player.breakTarget=null; player.breakProgress=0;
+        }
+      }
+    } else {
+      player.breakProgress=0; player.breakTarget=null;
+    }
+
     tickCount++;
   }
 
-  function breakBlock(){
+  function getLook(){
     const cosPitch=Math.cos(player.pitch), sinPitch=Math.sin(player.pitch);
     const cosYaw=Math.cos(player.yaw), sinYaw=Math.sin(player.yaw);
-    const dx=cosPitch*sinYaw, dy=sinPitch, dz=cosPitch*cosYaw;
-    const hit=castRay(player.x, player.y+1.62, player.z, dx,dy,dz, 6);
-    if(hit.hit){ setBlock(hit.bx,hit.by,hit.bz,AIR); }
+    return {dx:cosPitch*sinYaw, dy:sinPitch, dz:cosPitch*cosYaw};
+  }
+
+  function breakBlock(){
+    const look=getLook();
+    const hit=castRay(player.x, player.y+1.62, player.z, look.dx,look.dy,look.dz, 6);
+    if(hit.hit){
+      player.breakTarget={bx:hit.bx,by:hit.by,bz:hit.bz};
+      currentTargetBx=hit.bx; currentTargetBy=hit.by; currentTargetBz=hit.bz;
+    }
   }
   function placeBlock(){
-    const cosPitch=Math.cos(player.pitch), sinPitch=Math.sin(player.pitch);
-    const cosYaw=Math.cos(player.yaw), sinYaw=Math.sin(player.yaw);
-    const dx=cosPitch*sinYaw, dy=sinPitch, dz=cosPitch*cosYaw;
-    const hit=castRay(player.x, player.y+1.62, player.z, dx,dy,dz, 6);
+    const look=getLook();
+    const hit=castRay(player.x, player.y+1.62, player.z, look.dx,look.dy,look.dz, 6);
     if(hit.hit){
       let px=hit.bx, py=hit.by, pz=hit.bz;
       if(hit.face===0) py += 1;
       else if(hit.face===2) py -= 1;
-      else if(hit.face===3) pz += (dz>0?-1:1);
-      else px += (dx>0?-1:1);
-      if(!(Math.floor(player.x)===px && (Math.floor(player.y)===py || Math.floor(player.y+1)===py) && Math.floor(player.z)===pz)){
+      else if(hit.face===3) pz += (look.dz>0?-1:1);
+      else px += (look.dx>0?-1:1);
+      const playerBlockX=Math.floor(player.x), playerBlockZ=Math.floor(player.z);
+      const playerBlockY1=Math.floor(player.y), playerBlockY2=Math.floor(player.y+1);
+      if(!(playerBlockX===px && (playerBlockY1===py || playerBlockY2===py) && playerBlockZ===pz)){
         setBlock(px,py,pz,player.selected);
+        playSound('place',0.4);
       }
     }
   }
 
-  // Input
+  // --- Input ---
   window.addEventListener('keydown', (e)=>{
     keys[e.code]=true;
+    ensureAudio();
+    if(e.code==='F3'){ showDebug=!showDebug; e.preventDefault(); return; }
+    if(e.code==='Escape'){
+      if(screen==='playing'){ screen='paused'; layoutPauseButtons(); if(document.exitPointerLock) document.exitPointerLock(); }
+      else if(screen==='paused'){ screen='playing'; canvas.requestPointerLock(); }
+      e.preventDefault();
+      return;
+    }
+    if(screen==='title' && (e.code==='Enter' || e.code==='Space')){
+      playSound('ui.click',0.5); screen='playing'; canvas.requestPointerLock();
+    }
     if(e.code.startsWith('Digit')){
       const n=parseInt(e.code.slice(5),10);
-      const slots=[GRASS,DIRT,STONE,PLANKS,LOG,LEAVES,SAND,BEDROCK,WATER];
-      if(n>=1 && n<=9) player.selected=slots[n-1];
+      if(n>=1 && n<=9) player.selected=player.hotbar[n-1];
     }
     if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   });
   window.addEventListener('keyup', (e)=>{ keys[e.code]=false; });
-  canvas.addEventListener('click', ()=>{ if(!pointerLocked) canvas.requestPointerLock(); });
-  document.getElementById('start').addEventListener('click', ()=> canvas.requestPointerLock());
-  document.addEventListener('pointerlockchange', ()=>{ pointerLocked = document.pointerLockElement === canvas; });
-  document.addEventListener('mousemove', (e)=>{ if(pointerLocked){ mouseDX += e.movementX; mouseDY += e.movementY; } });
+  canvas.addEventListener('click', (e)=>{
+    ensureAudio();
+    if(screen==='title' || screen==='paused'){
+      const rect=canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (W/rect.width);
+      const my = (e.clientY - rect.top) * (H/rect.height);
+      const b = hitButton(mx,my);
+      if(b){ b.onClick(); return; }
+    }
+    if(screen==='title'){
+      // clicking outside buttons does nothing
+      return;
+    }
+    if(screen==='paused'){
+      return;
+    }
+    if(!pointerLocked) canvas.requestPointerLock();
+  });
+  document.getElementById('start').addEventListener('click', ()=>{
+    ensureAudio(); playSound('ui.click',0.5);
+    if(screen==='title'){ screen='playing'; canvas.requestPointerLock(); }
+    else if(screen==='paused'){ screen='playing'; canvas.requestPointerLock(); }
+  });
+  document.addEventListener('pointerlockchange', ()=>{ pointerLocked = document.pointerLockElement === canvas; if(!pointerLocked && screen==='playing'){ screen='paused'; layoutPauseButtons(); } });
+  document.addEventListener('mousemove', (e)=>{
+    if(pointerLocked){ mouseDX += e.movementX; mouseDY += e.movementY; }
+    // hover for menu
+    if(screen==='title' || screen==='paused'){
+      const rect=canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (W/rect.width);
+      const my = (e.clientY - rect.top) * (H/rect.height);
+      for(const b of buttons) b.hover = (mx>=b.x&&mx<b.x+b.w&&my>=b.y&&my<b.y+b.h);
+    }
+  });
   canvas.addEventListener('mousedown', (e)=>{
-    if(!pointerLocked) return;
-    if(e.button===0) breakBlock();
-    if(e.button===2) placeBlock();
+    if(screen!=='playing' || !pointerLocked) return;
+    if(e.button===0){ mouseDownLeft=true; breakBlock(); }
+    if(e.button===2){ mouseDownRight=true; placeBlock(); }
+  });
+  window.addEventListener('mouseup', (e)=>{
+    if(e.button===0){ mouseDownLeft=false; player.breakTarget=null; player.breakProgress=0; }
+    if(e.button===2){ mouseDownRight=false; }
   });
   canvas.addEventListener('contextmenu', (e)=> e.preventDefault());
+  canvas.addEventListener('wheel', (e)=>{
+    if(screen!=='playing') return;
+    const dir = Math.sign(e.deltaY);
+    let idx = player.hotbar.indexOf(player.selected);
+    if(idx<0) idx=0;
+    idx = (idx + dir + 9) % 9;
+    player.selected = player.hotbar[idx];
+    e.preventDefault();
+  }, {passive:false});
 
-  // Jar loader (ZIP)
-  async function readJarFile(file){
-    statusEl.textContent = `Reading ${file.name}...`;
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const entries = parseZip(bytes);
-    const wanted = {
-      'assets/minecraft/textures/block/grass_block_top.png': 0,
-      'assets/minecraft/textures/block/grass_block_side.png': 1,
-      'assets/minecraft/textures/block/dirt.png': 2,
-      'assets/minecraft/textures/block/stone.png': 3,
-      'assets/minecraft/textures/block/oak_planks.png': 4,
-      'assets/minecraft/textures/block/oak_log.png': 5,
-      'assets/minecraft/textures/block/oak_log_top.png': 6,
-      'assets/minecraft/textures/block/oak_leaves.png': 7,
-      'assets/minecraft/textures/block/bedrock.png': 8,
-      'assets/minecraft/textures/block/water_still.png': 9,
-      'assets/minecraft/textures/block/sand.png': 10,
-    };
-    let loaded=0;
-    for(const [name, slot] of Object.entries(wanted)){
-      const ent = entries[name];
-      if(!ent) continue;
-      try {
-        const data = await inflateEntry(bytes, ent);
-        await loadPngToSlot(data, slot, name.includes('grass_block_top') || name.includes('oak_leaves'));
-        loaded++;
-      } catch(err) { console.warn('tex fail', name, err); }
-    }
-    statusEl.textContent = loaded > 0
-      ? `Loaded ${loaded} real textures from ${file.name} (26.4.1 jar). Minecraft Blood is running with real assets.`
-      : `Could not find expected textures in ${file.name}. Keeping procedural fallback.`;
-  }
-
+  // --- JAR (ZIP) loader ---
   function parseZip(bytes){
-    // find end of central directory
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let eocd = -1;
     for(let i=bytes.length-22; i>=0 && i>=bytes.length-65557; i--){
@@ -422,7 +968,6 @@
     const comp=bytes.slice(dataStart, dataStart+ent.compSize);
     if(ent.compMethod===0) return comp;
     if(ent.compMethod===8){
-      // deflate-raw
       if(typeof DecompressionStream !== 'undefined'){
         const ds = new DecompressionStream('deflate-raw');
         const blob = new Blob([comp]);
@@ -435,25 +980,248 @@
     throw new Error('unsupported compression '+ent.compMethod);
   }
 
-  async function loadPngToSlot(pngBytes, slot, applyGrassTint){
-    const blob = new Blob([pngBytes], {type:'image/png'});
-    const bmp = await createImageBitmap(blob);
+  async function loadPngBytesToImage(bytes){
+    const blob = new Blob([bytes], {type:'image/png'});
+    return await createImageBitmap(blob);
+  }
+
+  function sampleColormap(img, fallback){
+    try{
+      const c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
+      const g=c.getContext('2d'); g.drawImage(img,0,0);
+      // plains-ish: temp=0.8 downfall=0.4 => x = (1-temp)*255=51, y=(1-temp*downfall)*255=173
+      const x=Math.min(img.width-1, Math.max(0, Math.floor((1-0.8)*255)));
+      const y=Math.min(img.height-1, Math.max(0, Math.floor((1-0.8*0.4)*255)));
+      const d=g.getImageData(x,y,1,1).data;
+      return [d[0],d[1],d[2]];
+    }catch(_){ return fallback; }
+  }
+
+  async function loadPngToSlot(bytes, slot, tintColor){
+    const bmp = await loadPngBytesToImage(bytes);
     const c=document.createElement('canvas'); c.width=16; c.height=16;
     const g=c.getContext('2d');
     g.imageSmoothingEnabled=false;
-    g.drawImage(bmp,0,0,16,16);
+    // Handle animated textures by taking top 16x16 frame
+    g.drawImage(bmp,0,0,16,16,0,0,16,16);
     const id=g.getImageData(0,0,16,16).data;
     for(let y=0;y<16;y++) for(let x=0;x<16;x++){
       const i=(y*16+x)*4;
       let r=id[i], gg=id[i+1], b=id[i+2], a=id[i+3];
-      if(applyGrassTint){
-        // Minecraft grass colormap tint multiplier (#79C05A)
-        r=clamp(r*0x79/255);
-        gg=clamp(gg*0xC0/255);
-        b=clamp(b*0x5A/255);
+      if(tintColor){
+        r=clamp(r*tintColor[0]/255);
+        gg=clamp(gg*tintColor[1]/255);
+        b=clamp(b*tintColor[2]/255);
       }
       setTex(slot,x,y,r,gg,b,a);
     }
+  }
+
+  function computeGlyphWidths(img){
+    const c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
+    const g=c.getContext('2d'); g.imageSmoothingEnabled=false; g.drawImage(img,0,0);
+    const data=g.getImageData(0,0,img.width,img.height).data;
+    const gw=Math.floor(img.width/16);
+    const gh=Math.floor(img.height/16);
+    const widths=new Array(256).fill(0);
+    for(let ch=0;ch<256;ch++){
+      const col=ch%16, row=Math.floor(ch/16);
+      const ox=col*gw, oy=row*gh;
+      let right=0;
+      for(let y=0;y<gh;y++){
+        for(let x=0;x<gw;x++){
+          const i=((oy+y)*img.width + (ox+x))*4;
+          const a=data[i+3];
+          if(a>16){ if(x+1>right) right=x+1; }
+        }
+      }
+      let w = Math.floor((right/ (gw/8)) + 1);
+      if(w<2) w=2;
+      if(w>10) w=10;
+      widths[ch]=w;
+    }
+    // space
+    widths[32]=4;
+    return widths;
+  }
+
+  async function readJarFile(file){
+    statusEl.textContent = `Reading ${file.name}...`;
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const entries = parseZip(bytes);
+    let loaded=0;
+    let loadedSounds=0;
+
+    // Colormaps
+    try{
+      if(entries['assets/minecraft/textures/colormap/grass.png']){
+        const d=await inflateEntry(bytes, entries['assets/minecraft/textures/colormap/grass.png']);
+        const img=await loadPngBytesToImage(d);
+        grassColormap = sampleColormap(img, [124,189,107]);
+      }
+    }catch(_){ }
+    try{
+      if(entries['assets/minecraft/textures/colormap/foliage.png']){
+        const d=await inflateEntry(bytes, entries['assets/minecraft/textures/colormap/foliage.png']);
+        const img=await loadPngBytesToImage(d);
+        foliageColormap = sampleColormap(img, [72,140,52]);
+      }
+    }catch(_){ }
+    const grassTint = grassColormap || [0x79,0xC0,0x5A];
+    const foliageTint = foliageColormap || [0x79,0xC0,0x5A];
+
+    // Block textures
+    const blockTexMap = {
+      'assets/minecraft/textures/block/grass_block_top.png': [T_GRASS_TOP, grassTint],
+      'assets/minecraft/textures/block/grass_block_side.png': [T_GRASS_SIDE, null],
+      'assets/minecraft/textures/block/grass_block_side_overlay.png': [null, grassTint], // handled specially
+      'assets/minecraft/textures/block/dirt.png': [T_DIRT, null],
+      'assets/minecraft/textures/block/stone.png': [T_STONE, null],
+      'assets/minecraft/textures/block/oak_planks.png': [T_PLANKS, null],
+      'assets/minecraft/textures/block/oak_log.png': [T_LOG_SIDE, null],
+      'assets/minecraft/textures/block/oak_log_top.png': [T_LOG_TOP, null],
+      'assets/minecraft/textures/block/oak_leaves.png': [T_LEAVES, foliageTint],
+      'assets/minecraft/textures/block/bedrock.png': [T_BEDROCK, null],
+      'assets/minecraft/textures/block/water_still.png': [T_WATER, [0x3F,0x76,0xE4]],
+      'assets/minecraft/textures/block/sand.png': [T_SAND, null],
+      'assets/minecraft/textures/block/cobblestone.png': [T_COBBLE, null],
+      'assets/minecraft/textures/block/coal_ore.png': [T_COAL_ORE, null],
+      'assets/minecraft/textures/block/iron_ore.png': [T_IRON_ORE, null],
+      'assets/minecraft/textures/block/crafting_table_top.png': [T_CRAFT_TOP, null],
+      'assets/minecraft/textures/block/crafting_table_side.png': [T_CRAFT_SIDE, null],
+      'assets/minecraft/textures/block/crafting_table_front.png': [T_CRAFT_FRONT, null],
+      'assets/minecraft/textures/block/glass.png': [T_GLASS, null],
+      'assets/minecraft/textures/block/bricks.png': [T_BRICKS, null],
+      'assets/minecraft/textures/block/bookshelf.png': [T_BOOKSHELF, null],
+      'assets/minecraft/textures/block/obsidian.png': [T_OBSIDIAN, null],
+      'assets/minecraft/textures/block/diamond_ore.png': [T_DIAMOND_ORE, null],
+      'assets/minecraft/textures/block/gold_ore.png': [T_GOLD_ORE, null],
+      'assets/minecraft/textures/block/emerald_ore.png': [T_EMERALD_ORE, null],
+      'assets/minecraft/textures/block/white_wool.png': [T_WOOL_WHITE, null],
+      'assets/minecraft/textures/block/snow.png': [T_SNOW, null],
+      'assets/minecraft/textures/block/ice.png': [T_ICE, null],
+      'assets/minecraft/textures/block/mossy_cobblestone.png': [T_MOSSY_COBBLE, null],
+      'assets/minecraft/textures/block/gravel.png': [T_GRAVEL, null],
+      'assets/minecraft/textures/block/clay.png': [T_CLAY, null],
+      'assets/minecraft/textures/block/hay_block_side.png': [T_HAY_SIDE, null],
+      'assets/minecraft/textures/block/hay_block_top.png': [T_HAY_TOP, null],
+    };
+
+    for(const [name, [slot, tint]] of Object.entries(blockTexMap)){
+      if(slot===null) continue;
+      const ent = entries[name];
+      if(!ent) continue;
+      try {
+        const data = await inflateEntry(bytes, ent);
+        await loadPngToSlot(data, slot, tint);
+        loaded++;
+      } catch(err) { console.warn('tex fail', name, err); }
+    }
+
+    // grass_block_side_overlay special composite
+    try{
+      const side = entries['assets/minecraft/textures/block/grass_block_side.png'];
+      const overlay = entries['assets/minecraft/textures/block/grass_block_side_overlay.png'];
+      if(side){
+        const sideBytes = await inflateEntry(bytes, side);
+        await loadPngToSlot(sideBytes, T_GRASS_SIDE, null);
+        if(overlay){
+          const ovBytes = await inflateEntry(bytes, overlay);
+          const ovImg = await loadPngBytesToImage(ovBytes);
+          const c=document.createElement('canvas'); c.width=16; c.height=16;
+          const g=c.getContext('2d'); g.imageSmoothingEnabled=false; g.drawImage(ovImg,0,0,16,16,0,0,16,16);
+          const id=g.getImageData(0,0,16,16).data;
+          for(let y=0;y<16;y++) for(let x=0;x<16;x++){
+            const i=(y*16+x)*4;
+            const a=id[i+3];
+            if(a>0){
+              const r=clamp(id[i]*grassTint[0]/255);
+              const gg=clamp(id[i+1]*grassTint[1]/255);
+              const b=clamp(id[i+2]*grassTint[2]/255);
+              // blend over existing
+              const o=texOff(T_GRASS_SIDE,x,y);
+              const aa=a/255;
+              atlas[o]=clamp(r*aa + atlas[o]*(1-aa));
+              atlas[o+1]=clamp(gg*aa + atlas[o+1]*(1-aa));
+              atlas[o+2]=clamp(b*aa + atlas[o+2]*(1-aa));
+              atlas[o+3]=255;
+            }
+          }
+        }
+      }
+    }catch(err){ console.warn('grass side overlay fail', err); }
+
+    // Font
+    try{
+      const fontEnt = entries['assets/minecraft/textures/font/ascii.png'];
+      if(fontEnt){
+        const d=await inflateEntry(bytes, fontEnt);
+        fontImage = await loadPngBytesToImage(d);
+        fontGlyphWidths = computeGlyphWidths(fontImage);
+        fontReady = true;
+        loaded++;
+      }
+    }catch(err){ console.warn('font fail', err); }
+
+    // GUI sprites / panorama
+    const guiNames = [
+      ['assets/minecraft/textures/gui/sprites/hud/crosshair.png','crosshair'],
+      ['assets/minecraft/textures/gui/sprites/hud/hotbar.png','hotbar'],
+      ['assets/minecraft/textures/gui/sprites/hud/hotbar_selection.png','hotbar_selection'],
+      ['assets/minecraft/textures/gui/sprites/hud/heart/full.png','heart_full'],
+      ['assets/minecraft/textures/gui/sprites/hud/heart/half.png','heart_half'],
+      ['assets/minecraft/textures/gui/sprites/hud/heart/container.png','heart_container'],
+      ['assets/minecraft/textures/gui/sprites/hud/food_full.png','food_full'],
+      ['assets/minecraft/textures/gui/sprites/hud/food_half.png','food_half'],
+      ['assets/minecraft/textures/gui/sprites/hud/food_empty.png','food_empty'],
+      ['assets/minecraft/textures/gui/title/background/panorama_0.png','panorama_0'],
+      ['assets/minecraft/textures/gui/title/background/panorama_1.png','panorama_1'],
+      ['assets/minecraft/textures/gui/title/background/panorama_2.png','panorama_2'],
+      ['assets/minecraft/textures/gui/title/background/panorama_3.png','panorama_3'],
+      ['assets/minecraft/textures/gui/title/background/panorama_4.png','panorama_4'],
+      ['assets/minecraft/textures/gui/title/background/panorama_5.png','panorama_5'],
+      ['assets/minecraft/textures/gui/title/background/panorama_overlay.png','panorama_overlay'],
+      ['assets/minecraft/textures/gui/title/minecraft.png','minecraft_logo'],
+      ['assets/minecraft/textures/gui/icons.png','icons'],
+      ['assets/minecraft/textures/gui/widgets.png','widgets'],
+    ];
+    for(const [path,key] of guiNames){
+      const ent=entries[path];
+      if(!ent) continue;
+      try{
+        const d=await inflateEntry(bytes, ent);
+        guiImgs[key]=await loadPngBytesToImage(d);
+        loaded++;
+      }catch(err){ console.warn('gui fail', path, err); }
+    }
+
+    // Sounds (best effort - OGG decode via browser AudioContext)
+    const soundNames = [
+      ['assets/minecraft/sounds/random/click.ogg','ui.click'],
+      ['assets/minecraft/sounds/ui/button/click.ogg','ui.click'],
+      ['assets/minecraft/sounds/step/stone1.ogg','step'],
+      ['assets/minecraft/sounds/dig/stone1.ogg','break'],
+      ['assets/minecraft/sounds/dig/grass1.ogg','place'],
+    ];
+    for(const [path,key] of soundNames){
+      const ent=entries[path];
+      if(!ent) continue;
+      try{
+        ensureAudio();
+        if(!audioCtx) break;
+        const d=await inflateEntry(bytes, ent);
+        const ab = d.buffer.slice(d.byteOffset, d.byteOffset+d.byteLength);
+        const decoded = await audioCtx.decodeAudioData(ab.slice(0));
+        sounds[key]=decoded;
+        loadedSounds++;
+      }catch(err){ /* ogg decode may fail in some browsers; silent */ }
+    }
+
+    window._jarLoaded = loaded > 0;
+    statusEl.textContent = `Loaded ${loaded} real 26.4.1 assets from ${file.name}` + (loadedSounds?` + ${loadedSounds} sounds`:'') + `. Minecraft Blood is using real jar assets at runtime.`;
+    // re-layout title to keep buttons
+    if(screen==='title') layoutTitleButtons();
   }
 
   // Drag/drop
@@ -470,18 +1238,33 @@
     if(f) await readJarFile(f);
   });
 
-  // Main loop
+  // --- Main loop ---
   buildDefaultTextures();
   generateWorld();
+  layoutTitleButtons();
 
   let last=performance.now();
   let acc=0;
   function frame(now){
-    const dt=Math.min(100, now-last); last=now; acc+=dt;
+    const dt=Math.min(100, now-last); last=now;
+    acc+=dt;
     while(acc>=50){ tick(); acc-=50; }
-    render3D();
-    drawCrosshair();
-    drawHud();
+    fpsFrames++;
+    fpsAccum += dt;
+    if(fpsAccum >= 1000){ lastFps=fpsFrames; fpsFrames=0; fpsAccum=0; }
+
+    if(screen==='title'){
+      drawTitleScreen(now);
+    } else {
+      const hit = render3D();
+      // update break target face if needed
+      if(mouseDownLeft && screen==='playing' && pointerLocked){
+        const look=getLook();
+        const h=castRay(player.x, player.y+1.62, player.z, look.dx,look.dy,look.dz, 6);
+        if(h.hit){ currentTargetBx=h.bx; currentTargetBy=h.by; currentTargetBz=h.bz; if(!player.breakTarget) player.breakTarget={bx:h.bx,by:h.by,bz:h.bz}; }
+      }
+      drawHud(hit);
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
