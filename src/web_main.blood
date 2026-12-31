@@ -1,0 +1,58 @@
+﻿namespace minecraft_blood_web
+
+// WASM exports for web host. State is held in a hot box.
+
+fn box_take(handle: u64) -> minecraft_blood_engine.GameState {
+    let opt = std.hot.try_box_take<minecraft_blood_engine.GameState>(handle)
+    match opt {
+        .Some(s) => s,
+        .None => minecraft_blood_engine.state_new(),
+    }
+}
+
+fn box_put(handle: u64, move s: minecraft_blood_engine.GameState) {
+    let _ = std.hot.try_box_put<minecraft_blood_engine.GameState>(handle, move s)
+}
+
+@export("wasm_init")
+pub fn wasm_init() -> u64 {
+    let s = minecraft_blood_engine.state_new()
+    let r = std.hot.try_box_new<minecraft_blood_engine.GameState>(move s)
+    match r {
+        .Ok(h) => h,
+        .Err(_) => 0,
+    }
+}
+
+@export("wasm_tick")
+pub fn wasm_tick(handle: u64, keys_mask: u32, mouse_dx: f64, mouse_dy: f64) {
+    let s = box_take(handle)
+    minecraft_blood_engine.set_input(mut s, keys_mask, mouse_dx, mouse_dy)
+    minecraft_blood_engine.tick(mut s)
+    box_put(handle, move s)
+}
+
+@export("wasm_render")
+pub fn wasm_render(handle: u64) {
+    let s = box_take(handle)
+    minecraft_blood_engine.render(mut s)
+    box_put(handle, move s)
+}
+
+@export("wasm_fb_width")
+pub fn wasm_fb_width() -> u32 {
+    minecraft_blood_engine.FB_WIDTH
+}
+
+@export("wasm_fb_height")
+pub fn wasm_fb_height() -> u32 {
+    minecraft_blood_engine.FB_HEIGHT
+}
+
+@export("wasm_state_tick")
+pub fn wasm_state_tick(handle: u64) -> u64 {
+    let s = box_take(handle)
+    let t = s.tick
+    box_put(handle, move s)
+    t
+}

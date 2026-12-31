@@ -1,0 +1,1235 @@
+﻿namespace minecraft_blood_engine
+
+// Shared pure-Blood game core for web/Windows.
+// Milestone A/B/C foundation: textured 3D voxel renderer, atlas slots,
+// 26.4.1 jar texture upload hooks, basic physics and camera.
+
+pub const FB_WIDTH: u32 = 854
+pub const FB_HEIGHT: u32 = 480
+pub const TPS: u32 = 20
+pub const TEX_SIZE: u32 = 16
+pub const TEX_PIXELS: u64 = 256 // 16*16
+pub const TEX_COUNT: u32 = 16
+
+pub const BLOCK_AIR: u8 = 0
+pub const BLOCK_GRASS: u8 = 1
+pub const BLOCK_DIRT: u8 = 2
+pub const BLOCK_STONE: u8 = 3
+pub const BLOCK_PLANKS: u8 = 4
+pub const BLOCK_LOG: u8 = 5
+pub const BLOCK_LEAVES: u8 = 6
+pub const BLOCK_BEDROCK: u8 = 7
+pub const BLOCK_WATER: u8 = 8
+pub const BLOCK_SAND: u8 = 9
+
+pub const WORLD_X: u32 = 48
+pub const WORLD_Y: u32 = 64
+pub const WORLD_Z: u32 = 48
+
+pub struct GameState {
+    tick: u64,
+    frame: u64,
+    rng_legacy: minecraft_blood_rng.LegacyRandom,
+    rng_xoro: minecraft_blood_rng.XoroRandom,
+    sin_table: Vec<f32>,
+    jmath_ok: u64,
+    jmath_fail: u64,
+    rng_ok: u64,
+    rng_fail: u64,
+    player_x: f64,
+    player_y: f64,
+    player_z: f64,
+    vel_x: f64,
+    vel_y: f64,
+    vel_z: f64,
+    yaw: f64,
+    pitch: f64,
+    on_ground: bool,
+    fb: Vec<u32>,
+    atlas: Vec<u32>,      // TEX_COUNT * 16*16 RGBA/ARGB pixels
+    world: Vec<u8>,       // WORLD_X*WORLD_Y*WORLD_Z
+    selected_block: u8,
+    keys_mask: u32,
+    mouse_dx: f64,
+    mouse_dy: f64,
+    screen: u32,          // 0=title,1=playing
+    fps: u32,
+}
+
+fn argb(a: u32, r: u32, g: u32, b: u32) -> u32 {
+    ((a & 255u32) << 24) | ((r & 255u32) << 16) | ((g & 255u32) << 8) | (b & 255u32)
+}
+
+fn clamp_u8(v: i32) -> u32 {
+    if v < 0 { return 0u32 }
+    if v > 255 { return 255u32 }
+    v.to_u32()
+}
+
+fn clamp_tex(v: i32) -> u32 {
+    if v < 0 { return 0u32 }
+    if v > 15 { return 15u32 }
+    v.to_u32()
+}
+
+fn abs_f64(v: f64) -> f64 {
+    if v < 0.0 { 0.0 - v } else { v }
+}
+
+fn mul_color(color: u32, factor: f64) -> u32 {
+    let a: u32 = (color >> 24) & 255u32
+    let r: i32 = ((color >> 16) & 255u32).to_i32()
+    let g: i32 = ((color >> 8) & 255u32).to_i32()
+    let b: i32 = (color & 255u32).to_i32()
+    let rf: i32 = (r.to_f64() * factor).to_i32()
+    let gf: i32 = (g.to_f64() * factor).to_i32()
+    let bf: i32 = (b.to_f64() * factor).to_i32()
+    argb(a, clamp_u8(rf), clamp_u8(gf), clamp_u8(bf))
+}
+
+fn lerp_color(c0: u32, c1: u32, t: f64) -> u32 {
+    let a0: f64 = ((c0 >> 24) & 255u32).to_f64()
+    let r0: f64 = ((c0 >> 16) & 255u32).to_f64()
+    let g0: f64 = ((c0 >> 8) & 255u32).to_f64()
+    let b0: f64 = (c0 & 255u32).to_f64()
+    let a1: f64 = ((c1 >> 24) & 255u32).to_f64()
+    let r1: f64 = ((c1 >> 16) & 255u32).to_f64()
+    let g1: f64 = ((c1 >> 8) & 255u32).to_f64()
+    let b1: f64 = (c1 & 255u32).to_f64()
+    let a: u32 = (a0 + (a1 - a0) * t).to_i32().to_u32()
+    let r: u32 = (r0 + (r1 - r0) * t).to_i32().to_u32()
+    let g: u32 = (g0 + (g1 - g0) * t).to_i32().to_u32()
+    let b: u32 = (b0 + (b1 - b0) * t).to_i32().to_u32()
+    argb(a, clamp_u8(r.to_i32()), clamp_u8(g.to_i32()), clamp_u8(b.to_i32()))
+}
+
+fn fb_index(x: u32, y: u32) -> u64 {
+    y.to_u64() * FB_WIDTH.to_u64() + x.to_u64()
+}
+
+fn world_index(x: u32, y: u32, z: u32) -> u64 {
+    (y.to_u64() * WORLD_Z.to_u64() + z.to_u64()) * WORLD_X.to_u64() + x.to_u64()
+}
+
+fn tex_index(slot: u32, x: u32, y: u32) -> u64 {
+    slot.to_u64() * TEX_PIXELS + y.to_u64() * TEX_SIZE.to_u64() + x.to_u64()
+}
+
+fn set_px(mut s: GameState, idx: u64, color: u32) {
+    s.fb.set(idx, color) catch { _ => () }
+}
+
+fn set_tex(mut s: GameState, idx: u64, color: u32) {
+    s.atlas.set(idx, color) catch { _ => () }
+}
+
+fn get_tex(s: GameState, slot: u32, x: u32, y: u32) -> u32 {
+    let sx = x & 15u32
+    let sy = y & 15u32
+    let idx = tex_index(slot, sx, sy)
+    if idx < s.atlas.len() { s.atlas[idx] } else { 0xFFFF00FFu32 }
+}
+
+fn get_block(s: GameState, x: i32, y: i32, z: i32) -> u8 {
+    if x < 0 || y < 0 || z < 0 { return BLOCK_AIR }
+    let xu: u32 = x.to_u32()
+    let yu: u32 = y.to_u32()
+    let zu: u32 = z.to_u32()
+    if xu >= WORLD_X || yu >= WORLD_Y || zu >= WORLD_Z { return BLOCK_AIR }
+    let idx = world_index(xu, yu, zu)
+    if idx < s.world.len() { s.world[idx] } else { BLOCK_AIR }
+}
+
+fn set_block(mut s: GameState, x: i32, y: i32, z: i32, block: u8) {
+    if x < 0 || y < 0 || z < 0 { return }
+    let xu: u32 = x.to_u32()
+    let yu: u32 = y.to_u32()
+    let zu: u32 = z.to_u32()
+    if xu >= WORLD_X || yu >= WORLD_Y || zu >= WORLD_Z { return }
+    let idx = world_index(xu, yu, zu)
+    s.world.set(idx, block) catch { _ => () }
+}
+fn make_atlas() -> Vec<u32> {
+    let total: u64 = TEX_COUNT.to_u64() * TEX_PIXELS
+    let atlas: Vec<u32> = Vec.with_capacity<u32>(total)
+    let i: u64 = 0
+    loop {
+        if i >= total { break }
+        atlas.push(0xFFFF00FFu32)
+        i = i + 1
+        continue
+    }
+    atlas
+}
+
+fn hash_noise(x: u32, y: u32, seed: u32) -> u32 {
+    let n: u32 = x * 374761393u32 + y * 668265263u32 + seed * 1274126177u32
+    let n2: u32 = (n ^ (n >> 13)) * 1274126177u32
+    n2 ^ (n2 >> 16)
+}
+
+fn fill_tex_solid(mut s: GameState, slot: u32, color: u32) {
+    let y: u32 = 0
+    loop {
+        if y >= TEX_SIZE { break }
+        let x: u32 = 0
+        loop {
+            if x >= TEX_SIZE { break }
+            set_tex(mut s, tex_index(slot, x, y), color)
+            x = x + 1
+            continue
+        }
+        y = y + 1
+        continue
+    }
+}
+
+fn fill_tex_noise(mut s: GameState, slot: u32, base: u32, variation: i32, seed: u32) {
+    let y: u32 = 0
+    loop {
+        if y >= TEX_SIZE { break }
+        let x: u32 = 0
+        loop {
+            if x >= TEX_SIZE { break }
+            let n = hash_noise(x, y, seed)
+            let v: i32 = (n % 5u32).to_i32() - 2
+            let factor = 1.0 + (v * variation).to_f64() / 255.0
+            set_tex(mut s, tex_index(slot, x, y), mul_color(base, factor))
+            x = x + 1
+            continue
+        }
+        y = y + 1
+        continue
+    }
+}
+
+fn build_default_textures(mut s: GameState) {
+    // Grass top (Minecraft green tint base #7CBD6B-ish before colormap; we use realistic green)
+    fill_tex_noise(mut s, 0u32, argb(255, 124, 189, 107), 18, 11u32)
+    // Grass side
+    fill_tex_noise(mut s, 1u32, argb(255, 134, 96, 67), 14, 22u32)
+    let x: u32 = 0
+    loop {
+        if x >= TEX_SIZE { break }
+        let y: u32 = 0
+        loop {
+            if y >= 4u32 { break }
+            let top = get_tex(s, 0u32, x, y)
+            set_tex(mut s, tex_index(1u32, x, y), top)
+            y = y + 1
+            continue
+        }
+        // dirt/grass edge
+        let n = hash_noise(x, 4u32, 99u32) % 3u32
+        if n == 0u32 {
+            set_tex(mut s, tex_index(1u32, x, 4u32), get_tex(s, 0u32, x, 3u32))
+        }
+        x = x + 1
+        continue
+    }
+    // Dirt
+    fill_tex_noise(mut s, 2u32, argb(255, 134, 96, 67), 16, 33u32)
+    // Stone
+    fill_tex_noise(mut s, 3u32, argb(255, 125, 125, 125), 20, 44u32)
+    // Oak planks
+    let y2: u32 = 0
+    loop {
+        if y2 >= TEX_SIZE { break }
+        let x2: u32 = 0
+        loop {
+            if x2 >= TEX_SIZE { break }
+            let stripe = ((y2 / 4u32) % 2u32) == 0u32
+            let base = if stripe { argb(255, 162, 130, 78) } else { argb(255, 156, 126, 74) }
+            let n = hash_noise(x2, y2, 55u32) % 7u32
+            let c = if n == 0u32 { mul_color(base, 0.92) } else { base }
+            set_tex(mut s, tex_index(4u32, x2, y2), c)
+            x2 = x2 + 1
+            continue
+        }
+        y2 = y2 + 1
+        continue
+    }
+    // Log side
+    fill_tex_noise(mut s, 5u32, argb(255, 102, 76, 46), 18, 66u32)
+    // Log top
+    fill_tex_noise(mut s, 6u32, argb(255, 156, 127, 78), 10, 77u32)
+    // Leaves
+    fill_tex_noise(mut s, 7u32, argb(255, 72, 140, 52), 28, 88u32)
+    // Bedrock
+    fill_tex_noise(mut s, 8u32, argb(255, 52, 52, 52), 30, 99u32)
+    // Water
+    fill_tex_noise(mut s, 9u32, argb(180, 63, 118, 228), 10, 111u32)
+    // Sand
+    fill_tex_noise(mut s, 10u32, argb(255, 219, 211, 160), 10, 122u32)
+}
+
+pub fn upload_texture(mut s: GameState, slot: u32, pixels: [u32]) {
+    // pixels must be 16*16 = 256 u32 ARGB values
+    if slot >= TEX_COUNT { return }
+    let i: u64 = 0
+    loop {
+        if i >= TEX_PIXELS { break }
+        if i >= pixels.len() { break }
+        let idx = tex_index(slot, 0u32, 0u32) + i
+        set_tex(mut s, idx, pixels[i])
+        i = i + 1
+        continue
+    }
+}
+fn make_world() -> Vec<u8> {
+    let total: u64 = WORLD_X.to_u64() * WORLD_Y.to_u64() * WORLD_Z.to_u64()
+    let w: Vec<u8> = Vec.with_capacity<u8>(total)
+    let i: u64 = 0
+    loop {
+        if i >= total { break }
+        w.push(BLOCK_AIR)
+        i = i + 1
+        continue
+    }
+    w
+}
+
+fn terrain_height(x: i32, z: i32) -> i32 {
+    // Deterministic simple hills (replace with 26.4.1 noise in Milestone D)
+    let fx: f64 = x.to_f64()
+    let fz: f64 = z.to_f64()
+    let h1 = std.f64.sin(fx * 0.18) * 2.5
+    let h2 = std.f64.sin(fz * 0.15) * 2.0
+    let h3 = std.f64.sin((fx + fz) * 0.08) * 3.0
+    let h: i32 = (28.0 + h1 + h2 + h3).to_i32()
+    if h < 20 { return 20 }
+    if h > 40 { return 40 }
+    h
+}
+
+fn generate_world(mut s: GameState) {
+    let x: i32 = 0
+    loop {
+        if x >= WORLD_X.to_i32() { break }
+        let z: i32 = 0
+        loop {
+            if z >= WORLD_Z.to_i32() { break }
+            let h = terrain_height(x, z)
+            let y: i32 = 0
+            loop {
+                if y >= WORLD_Y.to_i32() { break }
+                let block: u8 = BLOCK_AIR
+                if y == 0 {
+                    set_block(mut s, x, y, z, BLOCK_BEDROCK)
+                } else if y < h - 3 {
+                    set_block(mut s, x, y, z, BLOCK_STONE)
+                } else if y < h {
+                    set_block(mut s, x, y, z, BLOCK_DIRT)
+                } else if y == h {
+                    if h < 24 {
+                        set_block(mut s, x, y, z, BLOCK_SAND)
+                    } else {
+                        set_block(mut s, x, y, z, BLOCK_GRASS)
+                    }
+                } else if y <= 23 && y > h {
+                    set_block(mut s, x, y, z, BLOCK_WATER)
+                } else {
+                    set_block(mut s, x, y, z, BLOCK_AIR)
+                }
+                y = y + 1
+                continue
+            }
+            // simple trees
+            if h > 24 && (x % 7 == 3) && (z % 7 == 4) && x > 3 && z > 3 && x < (WORLD_X.to_i32() - 4) && z < (WORLD_Z.to_i32() - 4) {
+                let ty: i32 = h + 1
+                set_block(mut s, x, ty, z, BLOCK_LOG)
+                set_block(mut s, x, ty + 1, z, BLOCK_LOG)
+                set_block(mut s, x, ty + 2, z, BLOCK_LOG)
+                set_block(mut s, x, ty + 3, z, BLOCK_LOG)
+                let lx: i32 = x - 2
+                loop {
+                    if lx > x + 2 { break }
+                    let lz: i32 = z - 2
+                    loop {
+                        if lz > z + 2 { break }
+                        let ly: i32 = ty + 2
+                        loop {
+                            if ly > ty + 4 { break }
+                            let is_trunk = lx == x && lz == z && ly < ty + 4
+                            if !is_trunk {
+                                let cur = get_block(s, lx, ly, lz)
+                                if cur == BLOCK_AIR {
+                                    set_block(mut s, lx, ly, lz, BLOCK_LEAVES)
+                                }
+                            }
+                            ly = ly + 1
+                            continue
+                        }
+                        lz = lz + 1
+                        continue
+                    }
+                    lx = lx + 1
+                    continue
+                }
+                set_block(mut s, x, ty + 4, z, BLOCK_LEAVES)
+            }
+            z = z + 1
+            continue
+        }
+        x = x + 1
+        continue
+    }
+}
+
+pub fn state_new() -> GameState {
+    let table = minecraft_blood_jmath.sin_table()
+    let lr = minecraft_blood_rng.legacy_new(0)
+    let xr = minecraft_blood_rng.xoro_new(42)
+    let s = GameState {
+        tick: 0,
+        frame: 0,
+        rng_legacy: lr,
+        rng_xoro: xr,
+        sin_table: table,
+        jmath_ok: 0,
+        jmath_fail: 0,
+        rng_ok: 0,
+        rng_fail: 0,
+        player_x: 24.5,
+        player_y: 34.0,
+        player_z: 24.5,
+        vel_x: 0.0,
+        vel_y: 0.0,
+        vel_z: 0.0,
+        yaw: 0.6,
+        pitch: -0.2,
+        on_ground: false,
+        fb: make_fb(),
+        atlas: make_atlas(),
+        world: make_world(),
+        selected_block: BLOCK_DIRT,
+        keys_mask: 0u32,
+        mouse_dx: 0.0,
+        mouse_dy: 0.0,
+        screen: 1u32,
+        fps: 60u32,
+    }
+    build_default_textures(mut s)
+    generate_world(mut s)
+    s
+}
+
+fn make_fb() -> Vec<u32> {
+    let total: u64 = FB_WIDTH.to_u64() * FB_HEIGHT.to_u64()
+    let fb: Vec<u32> = Vec.with_capacity<u32>(total)
+    let i: u64 = 0
+    loop {
+        if i >= total { break }
+        fb.push(0xFF78A7FFu32)
+        i = i + 1
+        continue
+    }
+    fb
+}
+
+fn block_texture_slot(block: u8, face: i32) -> u32 {
+    // face: 0=top,1=side,2=bottom
+    if block == BLOCK_GRASS {
+        if face == 0 { return 0u32 }
+        if face == 2 { return 2u32 }
+        return 1u32
+    }
+    if block == BLOCK_DIRT { return 2u32 }
+    if block == BLOCK_STONE { return 3u32 }
+    if block == BLOCK_PLANKS { return 4u32 }
+    if block == BLOCK_LOG {
+        if face == 0 || face == 2 { return 6u32 }
+        return 5u32
+    }
+    if block == BLOCK_LEAVES { return 7u32 }
+    if block == BLOCK_BEDROCK { return 8u32 }
+    if block == BLOCK_WATER { return 9u32 }
+    if block == BLOCK_SAND { return 10u32 }
+    2u32
+}
+
+fn face_shade(face: i32) -> f64 {
+    if face == 0 { return 1.0 }      // top
+    if face == 2 { return 0.5 }      // bottom
+    if face == 3 { return 0.8 }      // north/south
+    if face == 4 { return 0.86 }     // other side
+    0.72                              // east/west
+}
+
+fn is_solid(block: u8) -> bool {
+    block != BLOCK_AIR && block != BLOCK_WATER
+}
+
+fn is_renderable(block: u8) -> bool {
+    block != BLOCK_AIR
+}
+
+fn sky_color(y: u32) -> u32 {
+    // simple Minecraft-like day sky gradient
+    let t = y.to_f64() / FB_HEIGHT.to_f64()
+    let top = argb(255, 120, 167, 255)
+    let bottom = argb(255, 198, 226, 255)
+    lerp_color(top, bottom, t)
+}
+
+fn cast_ray(s: GameState, ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, max_dist: f64) -> (bool, i32, i32, i32, i32, f64, f64, f64) {
+    // DDA voxel traversal. Returns (hit, bx,by,bz, face, hitx,hity,hitz)
+    // face: 0=top(+Y),1=side X,2=bottom(-Y),3=side Z
+    let map_x: i32 = std.f64.floor(ox).to_i32()
+    let map_y: i32 = std.f64.floor(oy).to_i32()
+    let map_z: i32 = std.f64.floor(oz).to_i32()
+
+    let delta_x: f64 = if dx == 0.0 { 10000000.0 } else { abs_f64(1.0 / dx) }
+    let delta_y: f64 = if dy == 0.0 { 10000000.0 } else { abs_f64(1.0 / dy) }
+    let delta_z: f64 = if dz == 0.0 { 10000000.0 } else { abs_f64(1.0 / dz) }
+
+    let step_x: i32 = 0
+    let step_y: i32 = 0
+    let step_z: i32 = 0
+    let side_x: f64 = 0.0
+    let side_y: f64 = 0.0
+    let side_z: f64 = 0.0
+
+    if dx < 0.0 {
+        step_x = 0 - 1
+        side_x = (ox - map_x.to_f64()) * delta_x
+    } else {
+        step_x = 1
+        side_x = (map_x.to_f64() + 1.0 - ox) * delta_x
+    }
+    if dy < 0.0 {
+        step_y = 0 - 1
+        side_y = (oy - map_y.to_f64()) * delta_y
+    } else {
+        step_y = 1
+        side_y = (map_y.to_f64() + 1.0 - oy) * delta_y
+    }
+    if dz < 0.0 {
+        step_z = 0 - 1
+        side_z = (oz - map_z.to_f64()) * delta_z
+    } else {
+        step_z = 1
+        side_z = (map_z.to_f64() + 1.0 - oz) * delta_z
+    }
+
+    let hit: bool = false
+    let face: i32 = 1
+    let dist: f64 = 0.0
+    let steps: i32 = 0
+    loop {
+        if steps > 256 { break }
+        if dist > max_dist { break }
+
+        // advance
+        if side_x < side_y {
+            if side_x < side_z {
+                side_x = side_x + delta_x
+                map_x = map_x + step_x
+                face = 1
+                dist = side_x - delta_x
+            } else {
+                side_z = side_z + delta_z
+                map_z = map_z + step_z
+                face = 3
+                dist = side_z - delta_z
+            }
+        } else {
+            if side_y < side_z {
+                side_y = side_y + delta_y
+                map_y = map_y + step_y
+                if step_y > 0 { face = 2 } else { face = 0 }
+                dist = side_y - delta_y
+            } else {
+                side_z = side_z + delta_z
+                map_z = map_z + step_z
+                face = 3
+                dist = side_z - delta_z
+            }
+        }
+
+        if map_y < 0 || map_y >= WORLD_Y.to_i32() {
+            steps = steps + 1
+            continue
+        }
+        let b = get_block(s, map_x, map_y, map_z)
+        if is_renderable(b) {
+            let hx = ox + dx * dist
+            let hy = oy + dy * dist
+            let hz = oz + dz * dist
+            return (true, map_x, map_y, map_z, face, hx, hy, hz)
+        }
+
+        steps = steps + 1
+        continue
+    }
+    (false, 0, 0, 0, 0, 0.0, 0.0, 0.0)
+}
+
+
+fn push_u64_decimal(s: str, v: u64) -> str {
+    if v == 0 {
+        return "${s}0"
+    }
+    let tmp: str = ""
+    let n: u64 = v
+    loop {
+        if n == 0 { break }
+        let digit: u64 = n % 10
+        let chars: str = "0123456789"
+        let ds = chars[digit..digit + 1]
+        tmp = "${ds}${tmp}"
+        n = n / 10
+        continue
+    }
+    "${s}${tmp}"
+}
+
+fn i64_decimal(v: i64) -> str {
+    if v < 0 {
+        let uv: u64 = (0 - v).to_u64()
+        let out: str = "-"
+        return push_u64_decimal(out, uv)
+    }
+    let out: str = ""
+    push_u64_decimal(out, v.to_u64())
+}
+
+pub fn u64_decimal_str(v: u64) -> str {
+    let out: str = ""
+    push_u64_decimal(out, v)
+}
+
+pub fn i64_decimal_str(v: i64) -> str {
+    i64_decimal(v)
+}
+
+fn glyph_row(ch: u8, row: i32) -> u8 {
+    if row < 0 || row > 6 { return 0u8 }
+    if ch == 32 { return 0u8 }
+    if ch == 46 { if row == 6 { return 0b00100u8 }
+        return 0u8 }
+    if ch == 58 { if row == 2 { return 0b00100u8 }
+        if row == 5 { return 0b00100u8 }
+        return 0u8 }
+    if ch == 45 { if row == 3 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 47 {
+        if row == 0 { return 0b00001u8 }
+        if row == 1 { return 0b00010u8 }
+        if row == 2 { return 0b00100u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b01000u8 }
+        if row == 5 { return 0b10000u8 }
+        return 0u8
+    }
+    if ch == 48 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10011u8 }
+        if row == 3 { return 0b10101u8 }
+        if row == 4 { return 0b11001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 49 { if row == 0 { return 0b00100u8 }
+        if row == 1 { return 0b01100u8 }
+        if row == 2 { return 0b00100u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b00100u8 }
+        if row == 5 { return 0b00100u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 50 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b00001u8 }
+        if row == 3 { return 0b00010u8 }
+        if row == 4 { return 0b00100u8 }
+        if row == 5 { return 0b01000u8 }
+        if row == 6 { return 0b11111u8 }
+        return 0u8 }
+    if ch == 51 { if row == 0 { return 0b11110u8 }
+        if row == 1 { return 0b00001u8 }
+        if row == 2 { return 0b00001u8 }
+        if row == 3 { return 0b01110u8 }
+        if row == 4 { return 0b00001u8 }
+        if row == 5 { return 0b00001u8 }
+        if row == 6 { return 0b11110u8 }
+        return 0u8 }
+    if ch == 52 { if row == 0 { return 0b00010u8 }
+        if row == 1 { return 0b00110u8 }
+        if row == 2 { return 0b01010u8 }
+        if row == 3 { return 0b10010u8 }
+        if row == 4 { return 0b11111u8 }
+        if row == 5 { return 0b00010u8 }
+        if row == 6 { return 0b00010u8 }
+        return 0u8 }
+    if ch == 53 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b10000u8 }
+        if row == 2 { return 0b11110u8 }
+        if row == 3 { return 0b00001u8 }
+        if row == 4 { return 0b00001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 54 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10000u8 }
+        if row == 2 { return 0b11110u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 55 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b00001u8 }
+        if row == 2 { return 0b00010u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b01000u8 }
+        if row == 5 { return 0b01000u8 }
+        if row == 6 { return 0b01000u8 }
+        return 0u8 }
+    if ch == 56 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b01110u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 57 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b01111u8 }
+        if row == 4 { return 0b00001u8 }
+        if row == 5 { return 0b00001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 65 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b11111u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 66 { if row == 0 { return 0b11110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b11110u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b11110u8 }
+        return 0u8 }
+    if ch == 67 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b10000u8 }
+        if row == 4 { return 0b10000u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 68 { if row == 0 { return 0b11110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b11110u8 }
+        return 0u8 }
+    if ch == 69 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b10000u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b11110u8 }
+        if row == 4 { return 0b10000u8 }
+        if row == 5 { return 0b10000u8 }
+        if row == 6 { return 0b11111u8 }
+        return 0u8 }
+    if ch == 70 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b10000u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b11110u8 }
+        if row == 4 { return 0b10000u8 }
+        if row == 5 { return 0b10000u8 }
+        if row == 6 { return 0b10000u8 }
+        return 0u8 }
+    if ch == 71 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b10111u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 72 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b11111u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 73 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b00100u8 }
+        if row == 2 { return 0b00100u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b00100u8 }
+        if row == 5 { return 0b00100u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 74 { if row == 0 { return 0b00111u8 }
+        if row == 1 { return 0b00010u8 }
+        if row == 2 { return 0b00010u8 }
+        if row == 3 { return 0b00010u8 }
+        if row == 4 { return 0b00010u8 }
+        if row == 5 { return 0b10010u8 }
+        if row == 6 { return 0b01100u8 }
+        return 0u8 }
+    if ch == 75 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10010u8 }
+        if row == 2 { return 0b10100u8 }
+        if row == 3 { return 0b11000u8 }
+        if row == 4 { return 0b10100u8 }
+        if row == 5 { return 0b10010u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 76 { if row == 0 { return 0b10000u8 }
+        if row == 1 { return 0b10000u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b10000u8 }
+        if row == 4 { return 0b10000u8 }
+        if row == 5 { return 0b10000u8 }
+        if row == 6 { return 0b11111u8 }
+        return 0u8 }
+    if ch == 77 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b11011u8 }
+        if row == 2 { return 0b10101u8 }
+        if row == 3 { return 0b10101u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 78 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b11001u8 }
+        if row == 2 { return 0b10101u8 }
+        if row == 3 { return 0b10011u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 79 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 80 { if row == 0 { return 0b11110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b11110u8 }
+        if row == 4 { return 0b10000u8 }
+        if row == 5 { return 0b10000u8 }
+        if row == 6 { return 0b10000u8 }
+        return 0u8 }
+    if ch == 81 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10101u8 }
+        if row == 5 { return 0b10010u8 }
+        if row == 6 { return 0b01101u8 }
+        return 0u8 }
+    if ch == 82 { if row == 0 { return 0b11110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b11110u8 }
+        if row == 4 { return 0b10100u8 }
+        if row == 5 { return 0b10010u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 83 { if row == 0 { return 0b01110u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10000u8 }
+        if row == 3 { return 0b01110u8 }
+        if row == 4 { return 0b00001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 84 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b00100u8 }
+        if row == 2 { return 0b00100u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b00100u8 }
+        if row == 5 { return 0b00100u8 }
+        if row == 6 { return 0b00100u8 }
+        return 0u8 }
+    if ch == 85 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b01110u8 }
+        return 0u8 }
+    if ch == 86 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10001u8 }
+        if row == 4 { return 0b10001u8 }
+        if row == 5 { return 0b01010u8 }
+        if row == 6 { return 0b00100u8 }
+        return 0u8 }
+    if ch == 87 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b10001u8 }
+        if row == 3 { return 0b10101u8 }
+        if row == 4 { return 0b10101u8 }
+        if row == 5 { return 0b11011u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 88 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b01010u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b01010u8 }
+        if row == 5 { return 0b10001u8 }
+        if row == 6 { return 0b10001u8 }
+        return 0u8 }
+    if ch == 89 { if row == 0 { return 0b10001u8 }
+        if row == 1 { return 0b10001u8 }
+        if row == 2 { return 0b01010u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b00100u8 }
+        if row == 5 { return 0b00100u8 }
+        if row == 6 { return 0b00100u8 }
+        return 0u8 }
+    if ch == 90 { if row == 0 { return 0b11111u8 }
+        if row == 1 { return 0b00001u8 }
+        if row == 2 { return 0b00010u8 }
+        if row == 3 { return 0b00100u8 }
+        if row == 4 { return 0b01000u8 }
+        if row == 5 { return 0b10000u8 }
+        if row == 6 { return 0b11111u8 }
+        return 0u8 }
+    0u8
+}
+
+fn put_pixel(mut s: GameState, x: i32, y: i32, color: u32) {
+    if x < 0 || y < 0 { return }
+    let xu: u32 = x.to_u32()
+    let yu: u32 = y.to_u32()
+    if xu >= FB_WIDTH || yu >= FB_HEIGHT { return }
+    let idx: u64 = fb_index(xu, yu)
+    set_px(mut s, idx, color)
+}
+
+fn draw_char(mut s: GameState, x: i32, y: i32, ch: u8, color: u32, scale: i32) {
+    let row: i32 = 0
+    loop {
+        if row >= 7 { break }
+        let bits: u8 = glyph_row(ch, row)
+        let col: i32 = 0
+        loop {
+            if col >= 5 { break }
+            let mask: u8 = (1u8 << (4 - col).to_u8())
+            let on: bool = (bits & mask) != 0u8
+            if on {
+                let sy: i32 = 0
+                loop {
+                    if sy >= scale { break }
+                    let sx: i32 = 0
+                    loop {
+                        if sx >= scale { break }
+                        put_pixel(mut s, x + col * scale + sx, y + row * scale + sy, color)
+                        sx = sx + 1
+                        continue
+                    }
+                    sy = sy + 1
+                    continue
+                }
+            }
+            col = col + 1
+            continue
+        }
+        row = row + 1
+        continue
+    }
+}
+
+fn draw_text(mut s: GameState, x: i32, y: i32, text: str, color: u32, scale: i32) {
+    let i: u64 = 0
+    let n: u64 = text.len()
+    let cx: i32 = x
+    loop {
+        if i >= n { break }
+        let ch: u8 = text.byte(i)
+        let draw_ch: u8 = ch
+        if ch >= 97 && ch <= 122 {
+            draw_ch = ch - 32
+        }
+        draw_char(mut s, cx, y, draw_ch, color, scale)
+        cx = cx + (6 * scale)
+        i = i + 1
+        continue
+    }
+}
+fn render_3d(mut s: GameState) {
+    let internal_w: i32 = 214
+    let internal_h: i32 = 120
+    let scale_x: i32 = 4
+    let scale_y: i32 = 4
+
+    let fov: f64 = 70.0 * std.f64.PI / 180.0
+    let half_angle = fov * 0.5
+    let half_h: f64 = std.f64.sin(half_angle) / std.f64.cos(half_angle)
+    let aspect: f64 = internal_w.to_f64() / internal_h.to_f64()
+    let half_w: f64 = half_h * aspect
+
+    let cos_pitch = std.f64.cos(s.pitch)
+    let sin_pitch = std.f64.sin(s.pitch)
+    let cos_yaw = std.f64.cos(s.yaw)
+    let sin_yaw = std.f64.sin(s.yaw)
+
+    // camera basis
+    let fx = cos_pitch * sin_yaw
+    let fy = sin_pitch
+    let fz = cos_pitch * cos_yaw
+
+    let rx = cos_yaw
+    let ry = 0.0
+    let rz = 0.0 - sin_yaw
+
+    let ux = (ry * fz - rz * fy)
+    let uy = (rz * fx - rx * fz)
+    let uz = (rx * fy - ry * fx)
+
+    let eye_x = s.player_x
+    let eye_y = s.player_y + 1.62
+    let eye_z = s.player_z
+
+    let py: i32 = 0
+    loop {
+        if py >= internal_h { break }
+        let sy = 1.0 - (2.0 * (py.to_f64() + 0.5) / internal_h.to_f64())
+        let px: i32 = 0
+        loop {
+            if px >= internal_w { break }
+            let sx = (2.0 * (px.to_f64() + 0.5) / internal_w.to_f64()) - 1.0
+
+            let dx0 = fx + rx * sx * half_w + ux * sy * half_h
+            let dy0 = fy + ry * sx * half_w + uy * sy * half_h
+            let dz0 = fz + rz * sx * half_w + uz * sy * half_h
+            let inv_len = 1.0 / std.f64.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0)
+            let dx = dx0 * inv_len
+            let dy = dy0 * inv_len
+            let dz = dz0 * inv_len
+
+            let hit = cast_ray(s, eye_x, eye_y, eye_z, dx, dy, dz, 96.0)
+            let color: u32 = 0u32
+            if hit.0 {
+                let block = get_block(s, hit.1, hit.2, hit.3)
+                let face = hit.4
+                let hx = hit.5
+                let hy = hit.6
+                let hz = hit.7
+
+                // texture coords
+                let u: f64 = 0.0
+                let v: f64 = 0.0
+                if face == 0 || face == 2 {
+                    u = hx - std.f64.floor(hx)
+                    v = hz - std.f64.floor(hz)
+                } else if face == 3 {
+                    u = hx - std.f64.floor(hx)
+                    v = 1.0 - (hy - std.f64.floor(hy))
+                } else {
+                    u = hz - std.f64.floor(hz)
+                    v = 1.0 - (hy - std.f64.floor(hy))
+                }
+                let txi: i32 = (u * 16.0).to_i32()
+                let tyi: i32 = (v * 16.0).to_i32()
+                let tx: u32 = clamp_tex(txi)
+                let ty: u32 = clamp_tex(tyi)
+                let slot = block_texture_slot(block, face)
+                let tex = get_tex(s, slot, tx, ty)
+
+                let shade = face_shade(face)
+                // distance fog
+                let dist = std.f64.sqrt((hx - eye_x) * (hx - eye_x) + (hy - eye_y) * (hy - eye_y) + (hz - eye_z) * (hz - eye_z))
+                let fog = dist / 96.0
+                let fog_t = if fog < 0.0 { 0.0 } else if fog > 1.0 { 1.0 } else { fog }
+                let shaded = mul_color(tex, shade)
+                let sky = argb(255, 180, 210, 255)
+                color = lerp_color(shaded, sky, fog_t * fog_t)
+            } else {
+                let screen_y: u32 = (py * scale_y).to_u32()
+                color = sky_color(screen_y)
+            }
+
+            // upscale 4x4
+            let oy: i32 = 0
+            loop {
+                if oy >= scale_y { break }
+                let ox: i32 = 0
+                loop {
+                    if ox >= scale_x { break }
+                    let sxp: i32 = px * scale_x + ox
+                    let syp: i32 = py * scale_y + oy
+                    if sxp >= 0 && sxp < FB_WIDTH.to_i32() && syp >= 0 && syp < FB_HEIGHT.to_i32() {
+                        set_px(mut s, fb_index(sxp.to_u32(), syp.to_u32()), color)
+                    }
+                    ox = ox + 1
+                    continue
+                }
+                oy = oy + 1
+                continue
+            }
+
+            px = px + 1
+            continue
+        }
+        py = py + 1
+        continue
+    }
+}
+
+pub fn set_input(mut s: GameState, keys_mask: u32, mouse_dx: f64, mouse_dy: f64) {
+    s.keys_mask = keys_mask
+    s.mouse_dx = mouse_dx
+    s.mouse_dy = mouse_dy
+}
+
+fn key_down_mask(s: GameState, bit: u32) -> bool {
+    (s.keys_mask & bit) != 0u32
+}
+
+pub fn tick(mut s: GameState) {
+    // Milestone 1 parity counters stay live
+    let t: f64 = s.tick.to_f64()
+    let angle: f64 = t * 0.01
+    let sv = minecraft_blood_jmath.sin(angle, s.sin_table.view_of())
+    let cv = minecraft_blood_jmath.cos(angle, s.sin_table.view_of())
+    let sum: f64 = sv.to_f64() * sv.to_f64() + cv.to_f64() * cv.to_f64()
+    if sum > 0.999 && sum < 1.001 {
+        s.jmath_ok = s.jmath_ok + 1
+    } else {
+        s.jmath_fail = s.jmath_fail + 1
+    }
+    let n1 = minecraft_blood_rng.legacy_next_int(s.rng_legacy)
+    s.rng_legacy = n1.0
+    let n2 = minecraft_blood_rng.xoro_next_long(s.rng_xoro)
+    s.rng_xoro = n2.0
+    s.rng_ok = s.rng_ok + 1
+
+    // camera look
+    let sensitivity: f64 = 0.0025
+    s.yaw = s.yaw + s.mouse_dx * sensitivity
+    s.pitch = s.pitch - s.mouse_dy * sensitivity
+    let max_pitch = 1.5707963
+    if s.pitch > max_pitch { s.pitch = max_pitch }
+    if s.pitch < 0.0 - max_pitch { s.pitch = 0.0 - max_pitch }
+    s.mouse_dx = 0.0
+    s.mouse_dy = 0.0
+
+    // movement (simplified 26.4.1-feel; full travel() in Milestone C)
+    let speed: f64 = 0.1
+    let sprint = key_down_mask(s, 64u32)
+    let move_speed = if sprint { speed * 1.3 } else { speed }
+    let sin_yaw = std.f64.sin(s.yaw)
+    let cos_yaw = std.f64.cos(s.yaw)
+    let forward_x = sin_yaw
+    let forward_z = cos_yaw
+    let right_x = cos_yaw
+    let right_z = 0.0 - sin_yaw
+
+    let move_x = 0.0
+    let move_z = 0.0
+    if key_down_mask(s, 1u32) { // W
+        move_x = move_x + forward_x
+        move_z = move_z + forward_z
+    }
+    if key_down_mask(s, 2u32) { // S
+        move_x = move_x - forward_x
+        move_z = move_z - forward_z
+    }
+    if key_down_mask(s, 4u32) { // A
+        move_x = move_x - right_x
+        move_z = move_z - right_z
+    }
+    if key_down_mask(s, 8u32) { // D
+        move_x = move_x + right_x
+        move_z = move_z + right_z
+    }
+
+    let mag = std.f64.sqrt(move_x * move_x + move_z * move_z)
+    if mag > 0.001 {
+        s.player_x = s.player_x + (move_x / mag) * move_speed
+        s.player_z = s.player_z + (move_z / mag) * move_speed
+    }
+
+    // gravity / jump
+    let gravity: f64 = 0.0 - 0.08
+    let jump_v: f64 = 0.42
+    if s.on_ground && key_down_mask(s, 16u32) {
+        s.vel_y = jump_v
+        s.on_ground = false
+    }
+    s.vel_y = s.vel_y + gravity
+    s.player_y = s.player_y + s.vel_y
+
+    // simple ground collision
+    let ground_h = terrain_height(s.player_x.to_i32(), s.player_z.to_i32())
+    let floor_y = ground_h.to_f64() + 1.0
+    if s.player_y <= floor_y {
+        s.player_y = floor_y
+        s.vel_y = 0.0
+        s.on_ground = true
+    } else {
+        s.on_ground = false
+    }
+
+    s.tick = s.tick + 1
+}
+
+fn draw_crosshair(mut s: GameState) {
+    let cx: i32 = (FB_WIDTH.to_i32()) / 2
+    let cy: i32 = (FB_HEIGHT.to_i32()) / 2
+    let color = argb(220, 240, 240, 240)
+    let i: i32 = 0 - 8
+    loop {
+        if i > 8 { break }
+        if i != 0 {
+            if cx + i >= 0 && cx + i < FB_WIDTH.to_i32() {
+                set_px(mut s, fb_index((cx + i).to_u32(), cy.to_u32()), color)
+            }
+            if cy + i >= 0 && cy + i < FB_HEIGHT.to_i32() {
+                set_px(mut s, fb_index(cx.to_u32(), (cy + i).to_u32()), color)
+            }
+        }
+        i = i + 1
+        continue
+    }
+}
+
+fn draw_hud(mut s: GameState) {
+    // top-left debug/minimal HUD (F3-style minimal for now)
+    let dim = argb(200, 255, 255, 255)
+    let shadow = argb(180, 40, 40, 40)
+    let line1 = "Minecraft Blood 26.4.1"
+    let line2 = "X: ${i64_decimal_str(s.player_x.to_i64())} Y: ${i64_decimal_str(s.player_y.to_i64())} Z: ${i64_decimal_str(s.player_z.to_i64())}"
+    let line3 = "Tick: ${u64_decimal_str(s.tick)}  JMATH ${u64_decimal_str(s.jmath_ok)} RNG ${u64_decimal_str(s.rng_ok)}"
+    draw_text_shadow(mut s, 8, 8, line1, dim, shadow, 1)
+    draw_text_shadow(mut s, 8, 20, line2, dim, shadow, 1)
+    draw_text_shadow(mut s, 8, 32, line3, dim, shadow, 1)
+}
+
+fn draw_text_shadow(mut s: GameState, x: i32, y: i32, text: str, color: u32, shadow: u32, scale: i32) {
+    draw_text(mut s, x + 1, y + 1, text, shadow, scale)
+    draw_text(mut s, x, y, text, color, scale)
+}
+
+pub fn render(mut s: GameState) {
+    render_3d(mut s)
+    draw_crosshair(mut s)
+    draw_hud(mut s)
+    s.frame = s.frame + 1
+}

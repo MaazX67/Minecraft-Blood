@@ -1,5 +1,34 @@
 ﻿Package {
     name: "minecraft_blood"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "minecraft_blood_main.main"
+    ffi: Ffi {
+        symbols: [
+            "mb_window_create",
+            "mb_window_poll",
+            "mb_window_present",
+            "mb_window_close",
+            "mb_window_should_close",
+            "mb_window_width",
+            "mb_window_height",
+            "mb_window_key_down",
+            "mb_window_sleep_ms",
+            "mb_time_ms",
+            "wasm_init",
+            "wasm_tick",
+            "wasm_render",
+            "wasm_fb_width",
+            "wasm_fb_height",
+            "wasm_state_tick",
+        ]
+        windows: Link {
+            c_sources: ["native/render_win32.c"]
+        }
+        linux: Link {
+            c_sources: ["native/render_win32.c"]
+        }
+        macos: Link {
+            c_sources: ["native/render_win32.c"]
+        }
+    }
 }

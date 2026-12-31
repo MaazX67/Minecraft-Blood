@@ -1,0 +1,68 @@
+﻿namespace minecraft_blood_parity_smoke
+
+fn is_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+fn hex_val(b: u8) -> u64 {
+    if b >= 48 && b <= 57 {
+        return (b - 48).to_u64()
+    }
+    if b >= 97 && b <= 102 {
+        return (b - 97 + 10).to_u64()
+    }
+    if b >= 65 && b <= 70 {
+        return (b - 65 + 10).to_u64()
+    }
+    0
+}
+
+fn parse_hex_u64(s: str) -> u64 {
+    let i: u64 = 0
+    let acc: u64 = 0
+    let n: u64 = s.len()
+    loop {
+        if i >= n {
+            break acc
+        }
+        let b: u8 = s.byte(i)
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i = i + 1
+            continue
+        }
+        acc = (acc << 4) | hex_val(b)
+        i = i + 1
+        continue
+    }
+}
+
+test "jmath sin cos spot parity" {
+    let table = minecraft_blood_jmath.sin_table()
+    // values from Java oracle (hex bits)
+    // sin(0.0) = 0.0f
+    let s0 = minecraft_blood_jmath.sin(0.0, table.view_of())
+    assert(std.f32.to_bits(s0) == 0u32)
+    // cos(0.0) = 1.0f => 0x3f800000
+    let c0 = minecraft_blood_jmath.cos(0.0, table.view_of())
+    assert(std.f32.to_bits(c0) == 1065353216u32)
+    // sin(1.0) from Java: 3f57695c
+    let s1 = minecraft_blood_jmath.sin(1.0, table.view_of())
+    assert(std.f32.to_bits(s1) == parse_hex_u64("3f57695c").to_u32())
+    // cos(1.0) from Java: 3f0a5341
+    let c1 = minecraft_blood_jmath.cos(1.0, table.view_of())
+    assert(std.f32.to_bits(c1) == parse_hex_u64("3f0a5341").to_u32())
+}
+
+test "jmath floor/lfloor spot parity" {
+    assert(minecraft_blood_jmath.floor_f64(0.0 - 0.1) == 0 - 1)
+    assert(minecraft_blood_jmath.floor_f64(0.0 - 1.0) == 0 - 1)
+    assert(minecraft_blood_jmath.floor_f64(1.5) == 1)
+    assert(minecraft_blood_jmath.lfloor(0.0 - 1.1) == 0 - 2)
+}
+
+test "jmath fast_inv_sqrt spot parity" {
+    let r4 = minecraft_blood_jmath.fast_inv_sqrt(4.0)
+    assert(std.f64.to_bits(r4) == parse_hex_u64("3fdff223eb08e347"))
+    let r015625 = minecraft_blood_jmath.fast_inv_sqrt(0.15625)
+    assert(std.f64.to_bits(r015625) == parse_hex_u64("40043430099bdf56"))
+}

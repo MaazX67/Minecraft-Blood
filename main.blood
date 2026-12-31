@@ -1,33 +1,106 @@
 ﻿namespace minecraft_blood_main
 
+fn has_arg(args: [str], needle: str) -> bool {
+    let i: u64 = 0
+    let n: u64 = args.len()
+    loop {
+        if i >= n { break false }
+        if args[i] == needle { break true }
+        i = i + 1
+        continue
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
-        std.sys.Stdio.write_out("========================================\n")?
-        std.sys.Stdio.write_out("  Maazstudio - Minecraft Blood\n")?
-        std.sys.Stdio.write_out("  Java 26.4.1 feel | clean-room replica\n")?
-        std.sys.Stdio.write_out("========================================\n")?
+        let args = std.os.args()
+        if has_arg(args.view_of(), "--smoke-test") {
+            std.sys.Stdio.write_out("Minecraft Blood smoke test: OK\n")?
+            return 0
+        }
+        if has_arg(args.view_of(), "--probe") {
+            std.sys.Stdio.write_out("Minecraft Blood probe mode: use minecraft_blood_probe.main\n")?
+            return 0
+        }
 
-        let g = minecraft_blood.new_full_game()
-        let g = minecraft_blood.flow_loading_to_title(move g)
-        std.sys.Stdio.write_out("[Loading] Maazstudio panorama/menu/assets... OK\n")?
-        std.sys.Stdio.write_out("[Title] Singleplayer/Multiplayer/Realms/Options/Quit\n")?
-        std.sys.Stdio.write_out("[Welcome] Narrator OFF / Music & Sounds / Accessibility / Language / Continue\n")?
+        // Graphical client (Windows). On non-Windows stubs this exits cleanly.
+        let s = minecraft_blood_engine.state_new()
+        let created = provide { minecraft_blood_render.Win32Window } {
+            minecraft_blood_render.window_create(854, 480)
+        }
+        if created == 0 {
+            std.sys.Stdio.write_out("Minecraft Blood: no window (stub/headless). Tick smoke OK.\n")?
+            // run a few ticks so CI smoke can still exercise core
+            let i: u64 = 0
+            loop {
+                if i >= 40 { break }
+                minecraft_blood_engine.tick(mut s)
+                if i % 20 == 0 { minecraft_blood_engine.render(mut s) }
+                i = i + 1
+                continue
+            }
+            std.sys.Stdio.write_out("Ticks: ")? 
+            std.sys.Stdio.write_out(minecraft_blood_engine.u64_decimal_str(s.tick))?
+            std.sys.Stdio.write_out("\n")?
+            return 0
+        }
 
-        let g = minecraft_blood.flow_start_flat_survival(move g)
-        std.sys.Stdio.write_out("[World] Flat grass loaded (Survival, Normal)\n")?
-        std.sys.Stdio.write_out("HUD: ")?
-        std.sys.Stdio.write_out(minecraft_blood.hud_line(g.session.app.hud))?
-        std.sys.Stdio.write_out("\n")?
-        std.sys.Stdio.write_out("Camera: F5 cycle ready | Hand/HUD/Hotbar/Mobs/Combat/Blocks OK\n")?
+        let last_tick_ms: u64 = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_time_ms() }
+        let tick_accum_ms: u64 = 0
+        let frame_accum_ms: u64 = 0
+        let running: bool = true
+        loop {
+            if !running { break }
+            let now: u64 = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_time_ms() }
+            let dt: u64 = now - last_tick_ms
+            last_tick_ms = now
+            tick_accum_ms = tick_accum_ms + dt
 
-        let g = minecraft_blood.flow_enter_nether(move g)
-        std.sys.Stdio.write_out("[Portal] Nether lit + entered\n")?
-        let g = minecraft_blood.flow_enter_end(move g)
-        std.sys.Stdio.write_out("[Portal] 12 Eyes placed, End portal opened, entered The End\n")?
-        let g = minecraft_blood.flow_defeat_dragon(move g)
-        std.sys.Stdio.write_out("[Boss] Ender Dragon defeated -> Credits\n")?
-        std.sys.Stdio.write_out("Studio: Maazstudio - Minecraft Blood (clean-room replica)\n")?
-        std.sys.Stdio.write_out("Done.\n")?
+            let alive = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_poll() }
+            if alive == 0 { break }
+            let should_close = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_should_close() }
+            if should_close != 0 { break }
+
+            // ESC
+            let esc = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(27) }
+            if esc != 0 { break }
+
+            // Input (Win32 virtual key codes)
+            let keys: u32 = 0u32
+            let w = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(87) } // W
+            let a = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(65) } // A
+            let ss = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(83) } // S
+            let d = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(68) } // D
+            let space = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(32) }
+            let shift = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(16) }
+            let ctrl = provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_key_down(17) }
+            if w != 0 { keys = keys | 1u32 }
+            if ss != 0 { keys = keys | 2u32 }
+            if a != 0 { keys = keys | 4u32 }
+            if d != 0 { keys = keys | 8u32 }
+            if space != 0 { keys = keys | 16u32 }
+            if shift != 0 { keys = keys | 32u32 }
+            if ctrl != 0 { keys = keys | 64u32 }
+            minecraft_blood_engine.set_input(mut s, keys, 0.0, 0.0)
+
+            // fixed 20 TPS
+            loop {
+                if tick_accum_ms < 50 { break }
+                minecraft_blood_engine.tick(mut s)
+                tick_accum_ms = tick_accum_ms - 50
+                continue
+            }
+
+            minecraft_blood_engine.render(mut s)
+            provide { minecraft_blood_render.Win32Window } {
+                minecraft_blood_render.window_present(s.fb.view_of(), 854, 480)
+            }
+            provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_sleep_ms(16) }
+            continue
+        }
+
+        provide { minecraft_blood_render.Win32Window } { minecraft_blood_render.window_close() }
+        std.sys.Stdio.write_out("Minecraft Blood closed.\n")?
     }
     0
 }

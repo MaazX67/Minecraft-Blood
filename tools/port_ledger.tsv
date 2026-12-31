@@ -1,9 +1,21 @@
 ﻿status	java_class	java_method	blood_module	blood_symbol	notes
-TODO	net.minecraft.util.Mth	sin(float)	src/jmath.blood	mth_sin	Use 65536-entry lookup table; verify bit/float parity
-TODO	net.minecraft.util.Mth	cos(float)	src/jmath.blood	mth_cos	Derived from sin table
-TODO	net.minecraft.util.Mth	floor(double)	src/jmath.blood	mth_floor	Match Java floor semantics
-TODO	net.minecraft.util.Mth	clamp(double,double,double)	src/jmath.blood	mth_clamp	Also int/float variants as needed
-TODO	net.minecraft.world.level.levelgen.Xoroshiro128PlusPlus	nextLong()	src/rng.blood	xoroshiro_next_long	Bit-for-bit
-TODO	net.minecraft.world.level.levelgen.LegacyRandomSource	next(int)	src/rng.blood	legacy_next	Bit-for-bit
-TODO	net.minecraft.world.phys.AABB	collide(Vec3,AABB,Level)	src/aabb.blood	aabb_collide	Axis-resolved collision
-TODO	net.minecraft.world.entity.LivingEntity	travel(Vec3)	src/physics.blood	living_travel	Gravity/drag/input/jump/sneak
+IMPL	net.minecraft.util.Mth	sin(double)	src/jmath.blood	sin	65536-entry table from Math.sin formula + 4 Java overrides; probe/parity wired
+IMPL	net.minecraft.util.Mth	cos(double)	src/jmath.blood	cos	Derived from sin table; probe/parity wired
+IMPL	net.minecraft.util.Mth	floor(double)	src/jmath.blood	floor_f64	Java floor semantics; probe/parity wired
+IMPL	net.minecraft.util.Mth	floor(float)	src/jmath.blood	floor_f32	Java floor semantics; probe/parity wired
+IMPL	net.minecraft.util.Mth	lfloor(double)	src/jmath.blood	lfloor	Java floor->long; probe/parity wired
+IMPL	net.minecraft.util.Mth	clamp(double,double,double)	src/jmath.blood	clamp_f64	clamp_f32/clamp_i32/clamp_i64 variants; probe/parity wired
+IMPL	net.minecraft.util.Mth	lerp(double,double,double)	src/jmath.blood	lerp_f64	Also f32; probe/parity wired
+IMPL	net.minecraft.util.Mth	clampedLerp(double,double,double)	src/jmath.blood	clamped_lerp_f64	Also f32; probe/parity wired
+IMPL	net.minecraft.util.Mth	sqrt(float)	src/jmath.blood	sqrt_f32	Math.sqrt; probe/parity wired
+IMPL	net.minecraft.util.Mth	invSqrt(double)	src/jmath.blood	fast_inv_sqrt	Exact Java bit recipe; probe/parity wired
+IMPL	net.minecraft.util.Mth	getSeed(int,int,int)	src/jmath.blood	get_seed_i32	Java seed formula; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.RandomSupport	mixStafford13(long)	src/rng.blood	mix_stafford13	Bit-exact; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.RandomSupport	upgradeSeedTo128bit(long)	src/rng.blood	upgrade_seed_to_128bit	Bit-exact; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.LegacyRandomSource	next(int)	src/rng.blood	legacy_next	LCG 48-bit; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.LegacyRandomSource	nextInt/nextLong/nextFloat/nextDouble/nextGaussian	src/rng.blood	legacy_*	BitRandomSource+Marsaglia; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.Xoroshiro128PlusPlus	nextLong()	src/rng.blood	xoro128_next_long	Bit-exact; probe/parity wired
+IMPL	net.minecraft.world.level.levelgen.XoroshiroRandomSource	nextLong/nextInt/nextFloat/nextDouble/nextGaussian/nextIntBound	src/rng.blood	xoro_*	Source-truth; probe/parity wired
+TODO	net.minecraft.world.phys.AABB	collide	src/physics.blood	-	Milestone 2
+TODO	net.minecraft.world.entity.LivingEntity	travel	src/physics.blood	-	Milestone 2
+TODO	net.minecraft.client.player.LocalPlayer	aiStep	src/physics.blood	-	Milestone 2

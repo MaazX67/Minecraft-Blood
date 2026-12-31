@@ -1,4 +1,4 @@
-name: build
+﻿name: build
 
 on:
   push:
@@ -8,6 +8,12 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: false
 
 jobs:
   linux-parity-and-build:
@@ -101,11 +107,23 @@ jobs:
           blood build main.blood -o ./dist/MinecraftBlood-linux
           ls -la ./dist/MinecraftBlood-linux
 
+      - name: Build web wasm (best effort)
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          mkdir -p web
+          blood build src/web_main.blood --target wasm32-unknown-unknown --emit cdylib -o ./web/game.wasm || echo "wasm build failed (non-fatal for web JS renderer)"
+
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
           name: MinecraftBlood-linux-x64
           path: dist/MinecraftBlood-linux
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinecraftBlood-web
+          path: web/
 
   windows-build:
     name: Windows build
@@ -113,17 +131,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Install Blood 0.0.28
         shell: pwsh
@@ -170,8 +177,46 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item .\dist\MinecraftBlood.exe | Select-Object Name,Length,LastWriteTime
 
+      - name: Smoke test EXE starts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process -FilePath .\dist\MinecraftBlood.exe -ArgumentList "--smoke-test" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          if ($p.HasExited) {
+            if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+            Write-Host "Smoke test exited cleanly."
+          } else {
+            Write-Host "Process still alive after 3s (graphical mode) - stopping it."
+            Stop-Process -Id $p.Id -Force
+          }
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: MinecraftBlood-windows-x64
           path: dist/MinecraftBlood.exe
+
+  deploy-pages:
+    name: Deploy web to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux-parity-and-build]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

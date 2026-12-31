@@ -1,0 +1,55 @@
+﻿namespace minecraft_blood_render
+
+// Win32 framebuffer window FFI. On non-Windows this links to stubs.
+extern service Win32Window {
+    fn create(width: i32, height: i32) -> i32 = "mb_window_create"
+    fn poll() -> i32 = "mb_window_poll"
+    fn present(pixels: [u32], width: i32, height: i32) = "mb_window_present"
+    fn close() = "mb_window_close"
+    fn should_close() -> i32 = "mb_window_should_close"
+    fn width() -> i32 = "mb_window_width"
+    fn height() -> i32 = "mb_window_height"
+    fn key_down(vk: i32) -> i32 = "mb_window_key_down"
+    fn sleep_ms(ms: i32) = "mb_window_sleep_ms"
+    fn time_ms() -> u64 = "mb_time_ms"
+}
+
+pub fn window_create(width: i32, height: i32) -> i32 needs { Win32Window } {
+    Win32Window.create(width, height)
+}
+
+pub fn window_poll() -> i32 needs { Win32Window } {
+    Win32Window.poll()
+}
+
+pub fn window_present(pixels: [u32], width: i32, height: i32) needs { Win32Window } {
+    Win32Window.present(pixels, width, height)
+}
+
+pub fn window_close() needs { Win32Window } {
+    Win32Window.close()
+}
+
+pub fn window_should_close() -> i32 needs { Win32Window } {
+    Win32Window.should_close()
+}
+
+pub fn window_width() -> i32 needs { Win32Window } {
+    Win32Window.width()
+}
+
+pub fn window_height() -> i32 needs { Win32Window } {
+    Win32Window.height()
+}
+
+pub fn window_key_down(vk: i32) -> i32 needs { Win32Window } {
+    Win32Window.key_down(vk)
+}
+
+pub fn window_sleep_ms(ms: i32) needs { Win32Window } {
+    Win32Window.sleep_ms(ms)
+}
+
+pub fn window_time_ms() -> u64 needs { Win32Window } {
+    Win32Window.time_ms()
+}

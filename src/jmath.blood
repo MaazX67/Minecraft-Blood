@@ -1,0 +1,260 @@
+namespace minecraft_blood_jmath
+
+// Source-truth: net.minecraft.util.Mth (Minecraft Java 26.4.1)
+// Decompiled source: .local/26.4.1/sources/net/minecraft/util/Mth.java
+
+pub const PI_F32: f32 = 3.1415927
+pub const HALF_PI_F32: f32 = 1.5707964
+pub const TWO_PI_F32: f32 = 6.2831855
+pub const DEG_TO_RAD_F32: f32 = 0.017453292
+pub const RAD_TO_DEG_F32: f32 = 57.295776
+
+pub const SIN_SCALE: f64 = 10430.378350470453
+pub const COS_OFFSET: f64 = 16384.0
+pub const SIN_MASK_I64: i64 = 65535
+
+fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { 0.0 - x } else { x }
+}
+
+pub fn sin_table() -> Vec<f32> {
+    // Java Mth.<clinit>: SIN[i] = (float)Math.sin((double)i * PI * 2.0 / 65536.0)
+    // then overrides: 0->0, 16384->1, 32768->0, 49152->-1
+    let t: Vec<f32> = Vec.with_capacity<f32>(65536)
+    let i: u64 = 0
+    loop {
+        if i >= 65536 {
+            break
+        }
+        let arg: f64 = i.to_f64() * std.f64.PI * 2.0 / 65536.0
+        let s: f64 = std.f64.sin(arg)
+        let sf: f32 = s.to_f32()
+        // Java explicit overrides
+        if i == 0 {
+            t.push(0.0f32)
+        } else if i == 16384 {
+            t.push(1.0f32)
+        } else if i == 32768 {
+            t.push(0.0f32)
+        } else if i == 49152 {
+            t.push((0.0f32 - 1.0f32))
+        } else {
+            t.push(sf)
+        }
+        i = i + 1
+        continue
+    }
+    t
+}
+
+fn sin_index(angle: f64, offset: f64) -> u64 {
+    // Java: (int)((long)(angle * 10430.378350470453 + offset + 0.5) & 65535L)
+    let scaled: f64 = angle * SIN_SCALE + offset + 0.5
+    let as_i64: i64 = scaled.to_i64() // Java (long) cast = trunc toward zero
+    let masked: i64 = as_i64 & SIN_MASK_I64
+    masked.to_u64()
+}
+
+pub fn sin(angle: f64, table: [f32]) -> f32 {
+    if angle >= 0.0 {
+        let idx: u64 = sin_index(angle, 0.0)
+        table[idx]
+    } else {
+        let idx: u64 = sin_index(0.0 - angle, 0.0)
+        0.0f32 - table[idx]
+    }
+}
+
+pub fn cos(angle: f64, table: [f32]) -> f32 {
+    if angle >= 0.0 {
+        let idx: u64 = sin_index(angle, COS_OFFSET)
+        table[idx]
+    } else {
+        let idx: u64 = sin_index(0.0 - angle, COS_OFFSET)
+        table[idx]
+    }
+}
+
+pub fn floor_f32(v: f32) -> i32 {
+    // Java: (int)Math.floor((double)v)
+    floor_f64(v.to_f64())
+}
+
+pub fn floor_f64(v: f64) -> i32 {
+    // Java: Math.floor then (int) cast
+    let f: f64 = std.f64.floor(v)
+    f.to_i32()
+}
+
+pub fn lfloor(v: f64) -> i64 {
+    let f: f64 = std.f64.floor(v)
+    f.to_i64()
+}
+
+pub fn abs_i32(v: i32) -> i32 {
+    if v < 0 { 0 - v } else { v }
+}
+
+pub fn abs_f32(v: f32) -> f32 {
+    if v < 0.0f32 { 0.0f32 - v } else { v }
+}
+
+pub fn abs_f64_pub(v: f64) -> f64 {
+    abs_f64(v)
+}
+
+pub fn clamp_f64(value: f64, min: f64, max: f64) -> f64 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+
+pub fn clamp_f32(value: f32, min: f32, max: f32) -> f32 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+
+pub fn clamp_i32(value: i32, min: i32, max: i32) -> i32 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+
+pub fn clamp_i64(value: i64, min: i64, max: i64) -> i64 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+
+pub fn lerp_f32(alpha: f32, p0: f32, p1: f32) -> f32 {
+    // Java: p0 + alpha * (p1 - p0)
+    p0 + alpha * (p1 - p0)
+}
+
+pub fn lerp_f64(alpha: f64, p0: f64, p1: f64) -> f64 {
+    p0 + alpha * (p1 - p0)
+}
+
+pub fn clamped_lerp_f64(factor: f64, min: f64, max: f64) -> f64 {
+    // Java Mth.clampedLerp
+    if factor < 0.0 {
+        min
+    } else if factor > 1.0 {
+        max
+    } else {
+        lerp_f64(factor, min, max)
+    }
+}
+
+pub fn clamped_lerp_f32(factor: f32, min: f32, max: f32) -> f32 {
+    if factor < 0.0f32 {
+        min
+    } else if factor > 1.0f32 {
+        max
+    } else {
+        lerp_f32(factor, min, max)
+    }
+}
+
+pub fn sqrt_f32(x: f32) -> f32 {
+    // Java: (float)Math.sqrt((double)x)
+    std.f64.sqrt(x.to_f64()).to_f32()
+}
+
+pub fn sqrt_f64(x: f64) -> f64 {
+    std.f64.sqrt(x)
+}
+
+// Source: Mth.fastInvSqrt(double)
+// double xhalf = 0.5 * x; long i = Double.doubleToRawLongBits(x);
+// i = 6910469410427058090L - (i >> 1); x = Double.longBitsToDouble(i);
+// return x * (1.5 - xhalf * x * x);
+pub fn fast_inv_sqrt(x: f64) -> f64 {
+    let xhalf: f64 = 0.5 * x
+    let i_bits: u64 = std.f64.to_bits(x)
+    let magic: u64 = 6910469410427058090u64
+    let shifted: u64 = i_bits >> 1u64
+    let new_bits: u64 = magic - shifted
+    let y: f64 = std.f64.from_bits(new_bits)
+    y * (1.5 - xhalf * y * y)
+}
+
+pub fn invsqrt_f32(x: f32) -> f32 {
+    // Java Mth.invSqrt delegates to org.joml.Math.invsqrt(x); this is a close fallback.
+    (1.0f64 / std.f64.sqrt(x.to_f64())).to_f32()
+}
+
+pub fn invsqrt_f64(x: f64) -> f64 {
+    1.0 / std.f64.sqrt(x)
+}
+
+pub fn square_f32(x: f32) -> f32 { x * x }
+pub fn square_f64(x: f64) -> f64 { x * x }
+pub fn square_i32(x: i32) -> i32 { x * x }
+pub fn square_i64(x: i64) -> i64 { x * x }
+
+pub fn get_seed_i32(x: i32, y: i32, z: i32) -> i64 {
+    // Java: long seed = (long)(x * 3129871) ^ (long)z * 116129781L ^ (long)y;
+    // seed = seed * seed * 42317861L + seed * 11L; return seed >> 16;
+    let xl: i64 = x.to_i64()
+    let yl: i64 = y.to_i64()
+    let zl: i64 = z.to_i64()
+    let seed0: i64 = (xl * 3129871) ^ (zl * 116129781) ^ yl
+    let seed1: i64 = seed0 * seed0 * 42317861 + seed0 * 11
+    seed1 >> 16
+}
+
+test "jmath floor matches java" {
+    assert(floor_f64(0.0) == 0)
+    assert(floor_f64(1.9) == 1)
+    assert(floor_f64(-0.1) == -1)
+    assert(floor_f64(-1.0) == -1)
+    assert(floor_f64(-1.1) == -2)
+}
+
+test "jmath lerp and clamp" {
+    let v = lerp_f64(0.5, 0.0, 10.0)
+    assert(v == 5.0)
+    let c = clamp_f64(5.0, 0.0, 1.0)
+    assert(c == 1.0)
+}
+
+test "jmath fast_inv_sqrt finite" {
+    let v = fast_inv_sqrt(4.0)
+    // should be near 0.5
+    assert(v > 0.49)
+    assert(v < 0.51)
+}
+
+
+test "jmath parity spot values" {
+    let table = sin_table()
+    // sin(0.0) == 0.0f
+    let s0 = sin(0.0, table.view_of())
+    assert(std.f32.to_bits(s0) == 0u32)
+    // cos(0.0) == 1.0f
+    let c0 = cos(0.0, table.view_of())
+    assert(std.f32.to_bits(c0) == 1065353216u32) // 0x3f800000
+    // fast_inv_sqrt(4.0) reference
+    let fis4 = fast_inv_sqrt(4.0)
+    let bits = std.f64.to_bits(fis4)
+    // Java gives 0x3fdff223eb08e347 = 4602663580276941639
+    assert(bits == 4602663580276941639u64)
+}

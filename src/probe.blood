@@ -1,0 +1,582 @@
+﻿namespace minecraft_blood_probe
+
+// Milestone 1 parity probe.
+// Reads oracle TSV cases from a file path arg and emits same-format lines with
+// Blood-computed outputs. Used by tools/parity.py for differential verification.
+
+fn is_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+fn hex_val(b: u8) -> u64 {
+    // '0'-'9'
+    if b >= 48 && b <= 57 {
+        return (b - 48).to_u64()
+    }
+    // 'a'-'f'
+    if b >= 97 && b <= 102 {
+        return (b - 97 + 10).to_u64()
+    }
+    // 'A'-'F'
+    if b >= 65 && b <= 70 {
+        return (b - 65 + 10).to_u64()
+    }
+    0
+}
+
+fn parse_hex_u64(s: str) -> u64 {
+    let i: u64 = 0
+    let acc: u64 = 0
+    let n: u64 = s.len()
+    loop {
+        if i >= n {
+            break acc
+        }
+        let b: u8 = s.byte(i)
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i = i + 1
+            continue
+        }
+        acc = (acc << 4) | hex_val(b)
+        i = i + 1
+        continue
+    }
+}
+
+fn parse_hex_u32(s: str) -> u32 {
+    parse_hex_u64(s).to_u32()
+}
+
+fn parse_i64_dec(s: str) -> i64 {
+    let i: u64 = 0
+    let n: u64 = s.len()
+    let neg: bool = false
+    if n > 0 && s.byte(0) == 45 {
+        neg = true
+        i = 1
+    }
+    let acc: i64 = 0
+    loop {
+        if i >= n {
+            break
+        }
+        let b: u8 = s.byte(i)
+        if b < 48 || b > 57 {
+            break
+        }
+        let digit: i64 = (b - 48).to_i64()
+        acc = acc * 10 + digit
+        i = i + 1
+        continue
+    }
+    if neg { 0 - acc } else { acc }
+}
+
+fn parse_i32_dec(s: str) -> i32 {
+    parse_i64_dec(s).to_i32()
+}
+
+fn u64_to_hex16(v: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let i: u64 = 0
+    // produce 16 chars
+    loop {
+        if i >= 16 {
+            break out
+        }
+        let shift: u64 = (15 - i) * 4
+        let nib: u64 = (v >> shift) & 15
+        let ch = digits[nib..nib + 1]
+        out.push(ch)
+        i = i + 1
+        continue
+    }
+}
+
+fn u32_to_hex8(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let i: u64 = 0
+    loop {
+        if i >= 8 {
+            break out
+        }
+        let shift: u64 = (7 - i) * 4
+        let nib: u64 = ((v.to_u64()) >> shift) & 15
+        let ch = digits[nib..nib + 1]
+        out.push(ch)
+        i = i + 1
+        continue
+    }
+}
+
+fn hex_trim_u32(v: u32) -> str {
+    // Match Java Integer.toHexString (no leading zeros)
+    if v == 0u32 {
+        return "0"
+    }
+    let digits = "0123456789abcdef"
+    let out = ""
+    let started: bool = false
+    let i: u64 = 0
+    loop {
+        if i >= 8 {
+            break
+        }
+        let shift: u64 = (7 - i) * 4
+        let nib: u64 = ((v.to_u64()) >> shift) & 15
+        if nib != 0 || started || i == 7 {
+            started = true
+            let ch = digits[nib..nib + 1]
+            out.push(ch)
+        }
+        i = i + 1
+        continue
+    }
+    if out.len() == 0 { "0" } else { out }
+}
+
+fn hex_trim_u64(v: u64) -> str {
+    // Match Java Long.toHexString (no leading zeros)
+    if v == 0 {
+        return "0"
+    }
+    let digits = "0123456789abcdef"
+    let out = ""
+    let started: bool = false
+    let i: u64 = 0
+    loop {
+        if i >= 16 {
+            break
+        }
+        let shift: u64 = (15 - i) * 4
+        let nib: u64 = (v >> shift) & 15
+        if nib != 0 || started || i == 15 {
+            started = true
+            let ch = digits[nib..nib + 1]
+            out.push(ch)
+        }
+        i = i + 1
+        continue
+    }
+    if out.len() == 0 { "0" } else { out }
+}
+
+fn f32_to_hex(v: f32) -> str {
+    hex_trim_u32(std.f32.to_bits(v))
+}
+
+fn f64_to_hex(v: f64) -> str {
+    hex_trim_u64(std.f64.to_bits(v))
+}
+
+fn split_tabs(line: str) -> Vec<str> {
+    line.split("\t")
+}
+
+fn starts_with(s: str, prefix: str) -> bool {
+    s.starts_with(prefix)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 {
+            std.sys.Stdio.write_err_bytes("usage: probe <cases.tsv>\n")?
+            return 2
+        }
+        let path = args[0]
+        let content = std.sys.Fs.read_text(path)?
+        let lines = content.lines()
+        let table = minecraft_blood_jmath.sin_table()
+
+        let i: u64 = 0
+        let n: u64 = lines.len()
+        loop {
+            if i >= n {
+                break
+            }
+            let line = lines[i]
+            if line.len() == 0 {
+                i = i + 1
+                continue
+            }
+            let cols = split_tabs(line)
+            let name = cols[0]
+
+            let out = ""
+            out.push(name)
+            out.push("\t")
+
+            if name == "sin" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let r = minecraft_blood_jmath.sin(a, table.view_of())
+                out.push(cols[1])
+                out.push("\t")
+                out.push(f32_to_hex(r))
+            } else if name == "cos" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let r = minecraft_blood_jmath.cos(a, table.view_of())
+                out.push(cols[1])
+                out.push("\t")
+                out.push(f32_to_hex(r))
+            } else if name == "floor_f64" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let r = minecraft_blood_jmath.floor_f64(a)
+                out.push(cols[1])
+                out.push("\t")
+                std.text.push_i64(mut out, r.to_i64())
+            } else if name == "floor_f32" {
+                let a = std.f32.from_bits(parse_hex_u32(cols[1]))
+                let r = minecraft_blood_jmath.floor_f32(a)
+                out.push(cols[1])
+                out.push("\t")
+                std.text.push_i64(mut out, r.to_i64())
+            } else if name == "lfloor" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let r = minecraft_blood_jmath.lfloor(a)
+                out.push(cols[1])
+                out.push("\t")
+                std.text.push_i64(mut out, r)
+            } else if name == "clamp_f64" {
+                let v = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let lo = std.f64.from_bits(parse_hex_u64(cols[2]))
+                let hi = std.f64.from_bits(parse_hex_u64(cols[3]))
+                let r = minecraft_blood_jmath.clamp_f64(v, lo, hi)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                out.push(f64_to_hex(r))
+            } else if name == "clamp_i32" {
+                let v = parse_i32_dec(cols[1])
+                let lo = parse_i32_dec(cols[2])
+                let hi = parse_i32_dec(cols[3])
+                let r = minecraft_blood_jmath.clamp_i32(v, lo, hi)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                std.text.push_i64(mut out, r.to_i64())
+            } else if name == "lerp_f64" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let p0 = std.f64.from_bits(parse_hex_u64(cols[2]))
+                let p1 = std.f64.from_bits(parse_hex_u64(cols[3]))
+                let r = minecraft_blood_jmath.lerp_f64(a, p0, p1)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                out.push(f64_to_hex(r))
+            } else if name == "clamped_lerp_f64" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let p0 = std.f64.from_bits(parse_hex_u64(cols[2]))
+                let p1 = std.f64.from_bits(parse_hex_u64(cols[3]))
+                let r = minecraft_blood_jmath.clamped_lerp_f64(a, p0, p1)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                out.push(f64_to_hex(r))
+            } else if name == "lerp_f32" {
+                let a = std.f32.from_bits(parse_hex_u32(cols[1]))
+                let p0 = std.f32.from_bits(parse_hex_u32(cols[2]))
+                let p1 = std.f32.from_bits(parse_hex_u32(cols[3]))
+                let r = minecraft_blood_jmath.lerp_f32(a, p0, p1)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                out.push(f32_to_hex(r))
+            } else if name == "clamped_lerp_f32" {
+                let a = std.f32.from_bits(parse_hex_u32(cols[1]))
+                let p0 = std.f32.from_bits(parse_hex_u32(cols[2]))
+                let p1 = std.f32.from_bits(parse_hex_u32(cols[3]))
+                let r = minecraft_blood_jmath.clamped_lerp_f32(a, p0, p1)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                out.push(f32_to_hex(r))
+            } else if name == "sqrt_f32" {
+                let a = std.f32.from_bits(parse_hex_u32(cols[1]))
+                let r = minecraft_blood_jmath.sqrt_f32(a)
+                out.push(cols[1]); out.push("\t")
+                out.push(f32_to_hex(r))
+            } else if name == "fast_inv_sqrt" {
+                let a = std.f64.from_bits(parse_hex_u64(cols[1]))
+                let r = minecraft_blood_jmath.fast_inv_sqrt(a)
+                out.push(cols[1]); out.push("\t")
+                out.push(f64_to_hex(r))
+            } else if name == "get_seed" {
+                let x = parse_i32_dec(cols[1])
+                let y = parse_i32_dec(cols[2])
+                let z = parse_i32_dec(cols[3])
+                let r = minecraft_blood_jmath.get_seed_i32(x, y, z)
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                std.text.push_i64(mut out, r)
+            } else if name == "legacy_nextInt" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: i32 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_int(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                std.text.push_i64(mut out, val.to_i64())
+            } else if name == "legacy_nextLong" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: i64 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_long(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                std.text.push_i64(mut out, val)
+            } else if name == "legacy_nextFloat" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: f32 = 0.0f32
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_float(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f32_to_hex(val))
+            } else if name == "legacy_nextDouble" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: f64 = 0.0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_double(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f64_to_hex(val))
+            } else if name == "legacy_nextGaussian" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: f64 = 0.0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_gaussian(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f64_to_hex(val))
+            } else if name == "legacy_nextIntBound" {
+                let seed = parse_i64_dec(cols[1])
+                let bound = parse_i32_dec(cols[2])
+                let count = parse_i64_dec(cols[3]).to_u64()
+                let r = minecraft_blood_rng.legacy_new(seed)
+                let j: u64 = 0
+                let val: i32 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.legacy_next_int_bound(r, bound)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                std.text.push_i64(mut out, val.to_i64())
+            } else if name == "xoro128_nextLong" {
+                let lo = parse_i64_dec(cols[1])
+                let hi = parse_i64_dec(cols[2])
+                let count = parse_i64_dec(cols[3]).to_u64()
+                let r = minecraft_blood_rng.xoro128_new(lo, hi)
+                let j: u64 = 0
+                let val: i64 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro128_next_long(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                std.text.push_i64(mut out, val)
+            } else if name == "xoro_nextLong" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: i64 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_long(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                std.text.push_i64(mut out, val)
+            } else if name == "xoro_nextInt" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: i32 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_int(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                std.text.push_i64(mut out, val.to_i64())
+            } else if name == "xoro_nextFloat" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: f32 = 0.0f32
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_float(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f32_to_hex(val))
+            } else if name == "xoro_nextDouble" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: f64 = 0.0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_double(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f64_to_hex(val))
+            } else if name == "xoro_nextGaussian" {
+                let seed = parse_i64_dec(cols[1])
+                let count = parse_i64_dec(cols[2]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: f64 = 0.0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_gaussian(r)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(f64_to_hex(val))
+            } else if name == "xoro_nextIntBound" {
+                let seed = parse_i64_dec(cols[1])
+                let bound = parse_i32_dec(cols[2])
+                let count = parse_i64_dec(cols[3]).to_u64()
+                let r = minecraft_blood_rng.xoro_new(seed)
+                let j: u64 = 0
+                let val: i32 = 0
+                loop {
+                    if j > count {
+                        break
+                    }
+                    let nr = minecraft_blood_rng.xoro_next_int_bound(r, bound)
+                    r = nr.0
+                    val = nr.1
+                    j = j + 1
+                    continue
+                }
+                out.push(cols[1]); out.push("\t")
+                out.push(cols[2]); out.push("\t")
+                out.push(cols[3]); out.push("\t")
+                std.text.push_i64(mut out, val.to_i64())
+            } else {
+                // unknown: pass through
+                out.push(line)
+            }
+
+            std.sys.Stdio.write_out(out)?
+            std.sys.Stdio.write_out("\n")?
+            i = i + 1
+            continue
+        }
+        0
+    }
+}
+
+

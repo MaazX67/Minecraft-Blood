@@ -1,0 +1,367 @@
+﻿namespace minecraft_blood_rng
+
+// Source-truth: Minecraft Java 26.4.1
+// - net.minecraft.world.level.levelgen.BitRandomSource
+// - net.minecraft.world.level.levelgen.LegacyRandomSource
+// - net.minecraft.world.level.levelgen.MarsagliaPolarGaussian
+// - net.minecraft.world.level.levelgen.RandomSupport
+// - net.minecraft.world.level.levelgen.Xoroshiro128PlusPlus
+// - net.minecraft.world.level.levelgen.XoroshiroRandomSource
+
+pub const GOLDEN_RATIO_64: i64 = 0 - 7046029254386353131
+pub const SILVER_RATIO_64: i64 = 7640891576956012809
+
+@overflow(wrap)
+pub fn mix_stafford13(z_in: i64) -> i64 {
+    let z: u64 = z_in.to_u64()
+    let z1: u64 = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+    let z2: u64 = (z1 ^ (z1 >> 27u64)) * 0x94D049BB133111EBu64
+    let out: u64 = z2 ^ (z2 >> 31u64)
+    out.to_i64()
+}
+
+@overflow(wrap)
+pub fn upgrade_seed_to_128bit_unmixed(legacy_seed: i64) -> (i64, i64) {
+    let lo: i64 = legacy_seed ^ SILVER_RATIO_64
+    let hi: i64 = lo + GOLDEN_RATIO_64
+    (lo, hi)
+}
+
+pub fn upgrade_seed_to_128bit(legacy_seed: i64) -> (i64, i64) {
+    let unmixed = upgrade_seed_to_128bit_unmixed(legacy_seed)
+    let lo: i64 = mix_stafford13(unmixed.0)
+    let hi: i64 = mix_stafford13(unmixed.1)
+    (lo, hi)
+}
+
+// --- LegacyRandomSource (LCG 48-bit) ---
+
+@derive(Copy)
+pub struct LegacyRandom {
+    seed: i64,
+    has_next_gaussian: bool,
+    next_next_gaussian: f64,
+}
+
+@overflow(wrap)
+pub fn legacy_new(seed: i64) -> LegacyRandom {
+    let r = LegacyRandom { seed: 0, has_next_gaussian: false, next_next_gaussian: 0.0 }
+    legacy_set_seed(r, seed)
+}
+
+@overflow(wrap)
+pub fn legacy_set_seed(r: LegacyRandom, seed: i64) -> LegacyRandom {
+    // Java: (seed ^ 25214903917L) & 281474976710655L
+    let s: i64 = (seed ^ 25214903917) & 281474976710655
+    LegacyRandom { seed: s, has_next_gaussian: false, next_next_gaussian: 0.0 }
+}
+
+@overflow(wrap)
+pub fn legacy_next(r: LegacyRandom, bits: i32) -> (LegacyRandom, i32) {
+    // Java: long m = l * 25214903917L + 11L & 281474976710655L; return (int)(m >> (48-bits));
+    let l: i64 = r.seed
+    let m: i64 = (l * 25214903917 + 11) & 281474976710655
+    let shift: i64 = (48 - bits).to_i64()
+    let out: i32 = (m >> shift).to_i32()
+    (LegacyRandom { seed: m, has_next_gaussian: r.has_next_gaussian, next_next_gaussian: r.next_next_gaussian }, out)
+}
+
+pub fn legacy_next_int(r: LegacyRandom) -> (LegacyRandom, i32) {
+    legacy_next(r, 32)
+}
+
+@overflow(wrap)
+pub fn legacy_next_int_bound(r: LegacyRandom, bound: i32) -> (LegacyRandom, i32) {
+    // Java BitRandomSource.nextInt(bound)
+    let band: i32 = bound & (bound - 1)
+    if band == 0 {
+        let nr = legacy_next(r, 31)
+        let r2 = nr.0
+        let sample: i32 = nr.1
+        let mul: i64 = bound.to_i64() * sample.to_i64()
+        let out: i32 = (mul >> 31).to_i32()
+        (r2, out)
+    } else {
+        let cur = r
+        let done: bool = false
+        let result: i32 = 0
+        loop {
+            if done {
+                break (cur, result)
+            }
+            let nr = legacy_next(cur, 31)
+            cur = nr.0
+            let sample: i32 = nr.1
+            let modulo: i32 = sample % bound
+            // Java: while (sample - modulo + (bound - 1) < 0);  (wrapping int arithmetic)
+            let check: i32 = sample - modulo + (bound - 1)
+            if check < 0 {
+                continue
+            }
+            result = modulo
+            done = true
+            continue
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn legacy_next_long(r: LegacyRandom) -> (LegacyRandom, i64) {
+    let n1 = legacy_next(r, 32)
+    let r2 = n1.0
+    let upper: i32 = n1.1
+    let n2 = legacy_next(r2, 32)
+    let r3 = n2.0
+    let lower: i32 = n2.1
+    let shifted: i64 = upper.to_i64() << 32
+    // Java: return shifted + (long)lower; (lower is signed int)
+    let out: i64 = shifted + lower.to_i64()
+    (r3, out)
+}
+
+pub fn legacy_next_boolean(r: LegacyRandom) -> (LegacyRandom, bool) {
+    let nr = legacy_next(r, 1)
+    (nr.0, nr.1 != 0)
+}
+
+pub fn legacy_next_float(r: LegacyRandom) -> (LegacyRandom, f32) {
+    let nr = legacy_next(r, 24)
+    let val: f32 = nr.1.to_f32() * 5.9604645e-8f32
+    (nr.0, val)
+}
+
+@overflow(wrap)
+pub fn legacy_next_double(r: LegacyRandom) -> (LegacyRandom, f64) {
+    let n1 = legacy_next(r, 26)
+    let r2 = n1.0
+    let upper: i32 = n1.1
+    let n2 = legacy_next(r2, 27)
+    let r3 = n2.0
+    let lower: i32 = n2.1
+    let combined: i64 = (upper.to_i64() << 27) + lower.to_i64()
+    let out: f64 = combined.to_f64() * 1.1102230246251565e-16
+    (r3, out)
+}
+
+pub fn legacy_next_gaussian(r: LegacyRandom) -> (LegacyRandom, f64) {
+    if r.has_next_gaussian {
+        let out = LegacyRandom { seed: r.seed, has_next_gaussian: false, next_next_gaussian: 0.0 }
+        (out, r.next_next_gaussian)
+    } else {
+        let cur = r
+        let done: bool = false
+        let gauss: f64 = 0.0
+        loop {
+            if done {
+                break (cur, gauss)
+            }
+            let n1 = legacy_next_double(cur)
+            let r1 = n1.0
+            let d1 = n1.1
+            let n2 = legacy_next_double(r1)
+            let r2 = n2.0
+            let d2 = n2.1
+            let x: f64 = 2.0 * d1 - 1.0
+            let y: f64 = 2.0 * d2 - 1.0
+            let radius_squared: f64 = x * x + y * y
+            if radius_squared >= 1.0 {
+                cur = r2
+                continue
+            }
+            if radius_squared == 0.0 {
+                cur = r2
+                continue
+            }
+            let multiplier: f64 = std.f64.sqrt((0.0 - 2.0) * std.f64.ln(radius_squared) / radius_squared)
+            cur = LegacyRandom { seed: r2.seed, has_next_gaussian: true, next_next_gaussian: y * multiplier }
+            gauss = x * multiplier
+            done = true
+            continue
+        }
+    }
+}
+
+// --- Xoroshiro128PlusPlus ---
+
+@derive(Copy)
+pub struct Xoro128 {
+    lo: i64,
+    hi: i64,
+}
+
+@overflow(wrap)
+pub fn xoro128_new(seed_lo: i64, seed_hi: i64) -> Xoro128 {
+    let lo = seed_lo
+    let hi = seed_hi
+    if (lo | hi) == 0 {
+        Xoro128 { lo: 0 - 7046029254386353131, hi: 7640891576956012809 }
+    } else {
+        Xoro128 { lo: lo, hi: hi }
+    }
+}
+
+pub fn xoro128_from_seed(seed: i64) -> Xoro128 {
+    let s = upgrade_seed_to_128bit(seed)
+    xoro128_new(s.0, s.1)
+}
+
+@overflow(wrap)
+pub fn xoro128_next_long(r: Xoro128) -> (Xoro128, i64) {
+    let s0: u64 = r.lo.to_u64()
+    let s1: u64 = r.hi.to_u64()
+    let sum: u64 = s0 + s1
+    let result: u64 = std.u64.rotate_left(sum, 17) + s0
+    let s1x: u64 = s1 ^ s0
+    let new_lo: u64 = std.u64.rotate_left(s0, 49) ^ s1x ^ (s1x << 21)
+    let new_hi: u64 = std.u64.rotate_left(s1x, 28)
+    (Xoro128 { lo: new_lo.to_i64(), hi: new_hi.to_i64() }, result.to_i64())
+}
+
+// --- XoroshiroRandomSource ---
+
+@derive(Copy)
+pub struct XoroRandom {
+    rng: Xoro128,
+    has_next_gaussian: bool,
+    next_next_gaussian: f64,
+}
+
+pub fn xoro_new(seed: i64) -> XoroRandom {
+    let s = upgrade_seed_to_128bit(seed)
+    XoroRandom { rng: xoro128_new(s.0, s.1), has_next_gaussian: false, next_next_gaussian: 0.0 }
+}
+
+pub fn xoro_new_lo_hi(lo: i64, hi: i64) -> XoroRandom {
+    XoroRandom { rng: xoro128_new(lo, hi), has_next_gaussian: false, next_next_gaussian: 0.0 }
+}
+
+pub fn xoro_set_seed(r: XoroRandom, seed: i64) -> XoroRandom {
+    let s = upgrade_seed_to_128bit(seed)
+    XoroRandom { rng: xoro128_new(s.0, s.1), has_next_gaussian: false, next_next_gaussian: 0.0 }
+}
+
+pub fn xoro_next_long(r: XoroRandom) -> (XoroRandom, i64) {
+    let nr = xoro128_next_long(r.rng)
+    (XoroRandom { rng: nr.0, has_next_gaussian: r.has_next_gaussian, next_next_gaussian: r.next_next_gaussian }, nr.1)
+}
+
+pub fn xoro_next_int(r: XoroRandom) -> (XoroRandom, i32) {
+    let nr = xoro_next_long(r)
+    (nr.0, nr.1.to_i32())
+}
+
+@overflow(wrap)
+pub fn xoro_next_bits(r: XoroRandom, bits: i32) -> (XoroRandom, i32) {
+    // Java: (int)(nextLong() >>> (64 - bits))
+    let nr = xoro_next_long(r)
+    let v: u64 = nr.1.to_u64()
+    let shift: u64 = (64 - bits).to_u64()
+    let out: i32 = (v >> shift).to_i32()
+    (nr.0, out)
+}
+
+@overflow(wrap)
+pub fn xoro_next_int_bound(r: XoroRandom, bound: i32) -> (XoroRandom, i32) {
+    // Java XoroshiroRandomSource.nextInt(bound) — source truth 26.4.1
+    let cur = r
+    let ni = xoro_next_int(cur)
+    cur = ni.0
+    let random_bits: u64 = ni.1.to_u32().to_u64()
+    let multiplied: u64 = random_bits * bound.to_u32().to_u64()
+    let fractional: u64 = multiplied & 4294967295u64
+    if fractional < bound.to_u32().to_u64() {
+        let bound_u: u32 = bound.to_u32()
+        let neg_bound: u32 = 0u32 - bound_u
+        let threshold: u64 = (neg_bound % bound_u).to_u64()
+        loop {
+            if fractional >= threshold {
+                break
+            }
+            let ni2 = xoro_next_int(cur)
+            cur = ni2.0
+            random_bits = ni2.1.to_u32().to_u64()
+            multiplied = random_bits * bound.to_u32().to_u64()
+            fractional = multiplied & 4294967295u64
+            continue
+        }
+    }
+    let integer_part: i64 = (multiplied >> 32).to_i64()
+    (cur, integer_part.to_i32())
+}
+
+pub fn xoro_next_boolean(r: XoroRandom) -> (XoroRandom, bool) {
+    let nr = xoro_next_long(r)
+    (nr.0, (nr.1 & 1) != 0)
+}
+
+pub fn xoro_next_float(r: XoroRandom) -> (XoroRandom, f32) {
+    let nr = xoro_next_bits(r, 24)
+    let val: f32 = nr.1.to_f32() * 5.9604645e-8f32
+    (nr.0, val)
+}
+
+pub fn xoro_next_double(r: XoroRandom) -> (XoroRandom, f64) {
+    xoro_next_double_53(r)
+}
+
+@overflow(wrap)
+pub fn xoro_next_double_53(r: XoroRandom) -> (XoroRandom, f64) {
+    let nr = xoro_next_long(r)
+    let v: u64 = nr.1.to_u64()
+    let bits53: u64 = v >> 11  // 64-53
+    let out: f64 = bits53.to_f64() * 1.1102230246251565e-16
+    (nr.0, out)
+}
+
+pub fn xoro_next_gaussian(r: XoroRandom) -> (XoroRandom, f64) {
+    if r.has_next_gaussian {
+        let out = XoroRandom { rng: r.rng, has_next_gaussian: false, next_next_gaussian: 0.0 }
+        (out, r.next_next_gaussian)
+    } else {
+        let cur = r
+        let done: bool = false
+        let gauss: f64 = 0.0
+        loop {
+            if done {
+                break (cur, gauss)
+            }
+            let n1 = xoro_next_double_53(cur)
+            let r1 = n1.0
+            let d1 = n1.1
+            let n2 = xoro_next_double_53(r1)
+            let r2 = n2.0
+            let d2 = n2.1
+            let x: f64 = 2.0 * d1 - 1.0
+            let y: f64 = 2.0 * d2 - 1.0
+            let radius_squared: f64 = x * x + y * y
+            if radius_squared >= 1.0 {
+                cur = r2
+                continue
+            }
+            if radius_squared == 0.0 {
+                cur = r2
+                continue
+            }
+            let multiplier: f64 = std.f64.sqrt((0.0 - 2.0) * std.f64.ln(radius_squared) / radius_squared)
+            cur = XoroRandom { rng: r2.rng, has_next_gaussian: true, next_next_gaussian: y * multiplier }
+            gauss = x * multiplier
+            done = true
+            continue
+        }
+    }
+}
+
+test "legacy rng deterministic" {
+    let r = legacy_new(42)
+    let n1 = legacy_next_int(r)
+    let n2 = legacy_next_int(n1.0)
+    // just smoke: values are stable ints
+    assert(n1.1 != n2.1)
+}
+
+test "xoro128 deterministic" {
+    let r = xoro128_new(123, 456)
+    let n1 = xoro128_next_long(r)
+    let n2 = xoro128_next_long(n1.0)
+    assert(n1.1 != n2.1)
+}

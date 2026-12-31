@@ -36,6 +36,14 @@ It is built in **Blood** (native language) with Horizon-style parity discipline:
 - **Progression**: Nether portal -> 12 Eyes of Ender -> End portal -> Ender Dragon fight -> Credits
 - **End-to-end VM test**: menu to Ender Dragon defeat/credits passes
 
+## Play now (Web)
+
+**GitHub Pages (auto-updated on every push to `main`):** https://maazx67.github.io/Minecraft-Blood/
+
+- Runs in browser (854x480, 60 FPS render / 20 TPS tick).
+- Procedural Minecraft-palette textures by default.
+- For real 26.4.1 textures: click **Load 26.4.1.jar** (or drag-drop your local `26.4.1.jar`). Textures are decoded locally in your browser; no Mojang assets are committed to this repo.
+
 ## Quick start (Windows)
 
 ### Prerequisites
