@@ -65,6 +65,7 @@ static int g_keys[256];
 static char g_char_buf[32];
 static int g_char_count = 0;
 static int g_backspace = 0;
+static int g_mouse_captured = 0;
 static LARGE_INTEGER g_qpc_freq;
 static LARGE_INTEGER g_qpc_start;
 static int g_qpc_inited = 0;
@@ -89,8 +90,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_width = (int)(LOWORD(lp)); g_height = (int)(HIWORD(lp));
         if (g_width < 1) g_width = 1; if (g_height < 1) g_height = 1;
         return 0;
-    case WM_MOUSEMOVE:
-        g_mouse_x = (int)(short)LOWORD(lp); g_mouse_y = (int)(short)HIWORD(lp); return 0;
+    case WM_MOUSEMOVE: {
+        int nx = (int)(short)LOWORD(lp);
+        int ny = (int)(short)HIWORD(lp);
+        /* delta accumulation for game mode (center-lock uses SetCursorPos so skip those) */
+        static int last_mx = -1, last_my = -1;
+        if(last_mx >= 0 && g_mouse_captured){
+            /* when captured we use GetCursorPos/SetCursorPos; ignore WM delta to avoid double */
+        }
+        last_mx = nx; last_my = ny;
+        g_mouse_x = nx; g_mouse_y = ny;
+        return 0;
+    }
     case WM_LBUTTONDOWN:
         g_mouse_down = 1; g_mouse_clicked = 1;
         g_mouse_x = (int)(short)LOWORD(lp); g_mouse_y = (int)(short)HIWORD(lp);
@@ -166,7 +177,8 @@ static void dx_release(void *p){ if(p){ IUnknown_Release((IUnknown*)p); } }
 
 static int dx_create_rtv(void){
     ID3D10Texture2D *back=NULL;
-    HRESULT hr = IDXGISwapChain_GetBuffer(g_swap, 0, &__uuidof(ID3D10Texture2D), (void**)&back);
+    static const GUID kIID_ID3D10Texture2D = {0x9b7e4c04u,0x342cu,0x4106u,{0xa1u,0x9fu,0x4fu,0x27u,0x04u,0xf6u,0x89u,0xf0u}};
+    HRESULT hr = IDXGISwapChain_GetBuffer(g_swap, 0, &kIID_ID3D10Texture2D, (void**)&back);
     if(FAILED(hr) || !back) return 0;
     hr = ID3D10Device_CreateRenderTargetView(g_dev, (ID3D10Resource*)back, NULL, &g_rtv);
     ID3D10Texture2D_Release(back);
@@ -653,7 +665,7 @@ static void draw_text_centered(const char *text, float cx, float y, float scale,
 }
 
 /* ---------- UI ---------- */
-typedef enum { SCR_TITLE=0, SCR_SINGLEPLAYER, SCR_CREATE_WORLD, SCR_MULTIPLAYER, SCR_ADD_SERVER, SCR_DIRECT_CONNECT, SCR_OPTIONS, SCR_SOUND_OPTIONS, SCR_VIDEO_SETTINGS, SCR_CONTROLS, SCR_LANGUAGE, SCR_ACCESSIBILITY, SCR_SKIN, SCR_CREDITS } ScreenId;
+typedef enum { SCR_TITLE=0, SCR_SINGLEPLAYER, SCR_CREATE_WORLD, SCR_MULTIPLAYER, SCR_ADD_SERVER, SCR_DIRECT_CONNECT, SCR_OPTIONS, SCR_SOUND_OPTIONS, SCR_VIDEO_SETTINGS, SCR_CONTROLS, SCR_LANGUAGE, SCR_ACCESSIBILITY, SCR_SKIN, SCR_CREDITS, SCR_GAME, SCR_PAUSE, SCR_INVENTORY } ScreenId;
 
 static ScreenId g_screen = SCR_TITLE;
 static ScreenId g_prev_screen = SCR_TITLE;
@@ -661,6 +673,7 @@ static float g_panorama_spin = 0.0f;
 static int g_splash_idx = 0;
 static char g_modal[256] = {0};
 static int g_modal_open = 0;
+static int g_return_to_pause = 0;
 
 /* widgets */
 typedef struct { float x,y,w,h; char label[96]; int enabled; int hovered; int pressed; } UiBtn;
@@ -985,7 +998,14 @@ static void extract_assets_from_jar(void){
         " 'assets/minecraft/textures/gui/menu_background.png',\n"
         " 'assets/minecraft/textures/gui/inworld_menu_background.png',\n"
         " 'assets/minecraft/textures/gui/sprites/icon/accessibility.png',\n"
-        " 'assets/minecraft/textures/gui/sprites/icon/language.png'\n"
+        " 'assets/minecraft/textures/gui/sprites/icon/language.png',\n"
+        " 'assets/minecraft/textures/block/grass_block_top.png',\n"
+        " 'assets/minecraft/textures/block/grass_block_side.png',\n"
+        " 'assets/minecraft/textures/block/dirt.png',\n"
+        " 'assets/minecraft/textures/block/stone.png',\n"
+        " 'assets/minecraft/textures/block/oak_planks.png',\n"
+        " 'assets/minecraft/textures/block/oak_log.png',\n"
+        " 'assets/minecraft/textures/block/oak_log_top.png'\n"
         ")\n"
         "try {\n"
         "  $z = [System.IO.Compression.ZipFile]::OpenRead($jar)\n"
@@ -1200,6 +1220,596 @@ static void open_modal(const char *msg){
     g_modal_open = 1;
 }
 
+
+/* ============================================================
+ *  In-game sandbox: flat world + player physics + inventory + combat
+ *  (Milestone C/D-lite playable mode, entered from title menus)
+ * ============================================================ */
+
+#define GW 64
+#define GH 64
+#define GD 64
+
+static unsigned char g_world[GW*GH*GD];
+static int g_world_ready = 0;
+
+static float g_px=32.5f, g_py=6.0f, g_pz=32.5f;
+static float g_pvx=0, g_pvy=0, g_pvz=0;
+static float g_pyaw=0.8f, g_ppitch= -0.25f;
+static int g_p_on_ground = 0;
+static int g_p_health = 20;
+static int g_p_hurt_ticks = 0;
+static int g_game_mode = 0; /* 0 survival 1 creative */
+
+static int g_hotbar_sel = 0;
+static int g_inv_open = 0;
+static int g_last_mouse_x = 0;
+static int g_last_mouse_y = 0;
+static int g_mouse_dx_accum = 0;
+static int g_mouse_dy_accum = 0;
+
+typedef struct { const char *name; int block_id; int is_weapon; float damage; } ItemDef;
+static ItemDef g_hotbar[9] = {
+    {"Grass Block", 1, 0, 1.0f},
+    {"Dirt", 2, 0, 1.0f},
+    {"Stone", 3, 0, 1.0f},
+    {"Oak Planks", 4, 0, 1.0f},
+    {"Oak Log", 5, 0, 1.0f},
+    {"Iron Sword", 0, 1, 6.0f},
+    {"Iron Pickaxe", 0, 1, 4.0f},
+    {"Iron Axe", 0, 1, 5.0f},
+    {"Bow", 0, 1, 3.0f}
+};
+
+typedef struct { float x,y,z; float hp; int alive; float respawn; float hurt; } Dummy;
+static Dummy g_dummy = { 36.5f, 5.0f, 36.5f, 20.0f, 1, 0.0f, 0.0f };
+
+static Tex g_tex_grass_top;
+static Tex g_tex_grass_side;
+static Tex g_tex_dirt;
+static Tex g_tex_stone;
+static Tex g_tex_planks;
+static Tex g_tex_log_side;
+static Tex g_tex_log_top;
+static int g_block_tex_ready = 0;
+
+static unsigned char world_get(int x,int y,int z){
+    if(x<0||x>=GW||y<0||y>=GH||z<0||z>=GD) return 0;
+    return g_world[(y*GD + z)*GW + x];
+}
+static void world_set(int x,int y,int z,unsigned char b){
+    if(x<0||x>=GW||y<0||y>=GH||z<0||z>=GD) return;
+    g_world[(y*GD + z)*GW + x]=b;
+}
+
+static void world_gen_flat(void){
+    memset(g_world,0,sizeof(g_world));
+    for(int z=0;z<GD;z++){
+        for(int x=0;x<GW;x++){
+            world_set(x,0,z,7); /* bedrock */
+            world_set(x,1,z,2); /* dirt */
+            world_set(x,2,z,2); /* dirt */
+            world_set(x,3,z,2); /* dirt */
+            world_set(x,4,z,1); /* grass */
+        }
+    }
+    /* a few trees for visual reference */
+    int txs[3]={28,38,20}; int tzs[3]={28,24,40};
+    for(int i=0;i<3;i++){
+        int tx=txs[i], tz=tzs[i];
+        for(int ty=5; ty<=8; ty++) world_set(tx,ty,tz,5);
+        for(int dx=-2;dx<=2;dx++) for(int dz=-2;dz<=2;dz++) for(int ty=8;ty<=10;ty++){
+            if(abs(dx)+abs(dz) > 3) continue;
+            if(world_get(tx+dx,ty,tz+dz)==0) world_set(tx+dx,ty,tz+dz,6);
+        }
+        world_set(tx,9,tz,5);
+    }
+    g_world_ready = 1;
+}
+
+static void load_block_textures(void){
+    /* try extracted jar textures */
+    load_tex_if_exists(&g_tex_grass_top, "grass_block_top.png");
+    load_tex_if_exists(&g_tex_grass_side, "grass_block_side.png");
+    load_tex_if_exists(&g_tex_dirt, "dirt.png");
+    load_tex_if_exists(&g_tex_stone, "stone.png");
+    load_tex_if_exists(&g_tex_planks, "oak_planks.png");
+    load_tex_if_exists(&g_tex_log_side, "oak_log.png");
+    load_tex_if_exists(&g_tex_log_top, "oak_log_top.png");
+    g_block_tex_ready = (g_tex_dirt.srv!=NULL || g_tex_stone.srv!=NULL || g_tex_grass_top.srv!=NULL);
+}
+
+static Tex* tex_for_block_face(int block, int face){
+    /* face: 0=top 1=bottom 2=side */
+    if(block==1){ if(face==0) return g_tex_grass_top.srv?&g_tex_grass_top:(g_tex_dirt.srv?&g_tex_dirt:NULL); if(face==1) return g_tex_dirt.srv?&g_tex_dirt:NULL; return g_tex_grass_side.srv?&g_tex_grass_side:(g_tex_grass_top.srv?&g_tex_grass_top:NULL); }
+    if(block==2) return g_tex_dirt.srv?&g_tex_dirt:NULL;
+    if(block==3) return g_tex_stone.srv?&g_tex_stone:NULL;
+    if(block==4) return g_tex_planks.srv?&g_tex_planks:NULL;
+    if(block==5){ if(face==0||face==1) return g_tex_log_top.srv?&g_tex_log_top:(g_tex_log_side.srv?&g_tex_log_side:NULL); return g_tex_log_side.srv?&g_tex_log_side:NULL; }
+    if(block==6) return g_tex_grass_top.srv?&g_tex_grass_top:(g_tex_planks.srv?&g_tex_planks:NULL); /* leaves fallback */
+    if(block==7) return g_tex_stone.srv?&g_tex_stone:NULL; /* bedrock fallback */
+    return g_tex_dirt.srv?&g_tex_dirt:NULL;
+}
+
+static void block_color(int block, float *r,float *g,float *b){
+    if(block==1){ *r=0.45f; *g=0.75f; *b=0.32f; return; }
+    if(block==2){ *r=0.55f; *g=0.38f; *b=0.26f; return; }
+    if(block==3){ *r=0.55f; *g=0.55f; *b=0.55f; return; }
+    if(block==4){ *r=0.72f; *g=0.58f; *b=0.36f; return; }
+    if(block==5){ *r=0.45f; *g=0.34f; *b=0.20f; return; }
+    if(block==6){ *r=0.22f; *g=0.55f; *b=0.20f; return; }
+    if(block==7){ *r=0.20f; *g=0.20f; *b=0.20f; return; }
+    *r=1;*g=1;*b=1;
+}
+
+static int is_solid_block(unsigned char b){ return b!=0; }
+
+static float clampf(float v,float a,float b){ if(v<a) return a; if(v>b) return b; return v; }
+
+static int aabb_intersects_world(float x,float y,float z,float hw,float hh){
+    /* player AABB centered x/z, y is feet */
+    int minx=(int)floorf(x-hw); int maxx=(int)floorf(x+hw);
+    int miny=(int)floorf(y);     int maxy=(int)floorf(y+hh-0.001f);
+    int minz=(int)floorf(z-hw); int maxz=(int)floorf(z+hw);
+    for(int iy=miny;iy<=maxy;iy++) for(int iz=minz;iz<=maxz;iz++) for(int ix=minx;ix<=maxx;ix++){
+        if(is_solid_block(world_get(ix,iy,iz))) return 1;
+    }
+    return 0;
+}
+
+static void player_move_axis(float dx,float dy,float dz){
+    float hw=0.3f; float hh=1.8f;
+    /* X */
+    g_px += dx;
+    if(aabb_intersects_world(g_px,g_py,g_pz,hw,hh)){
+        g_px -= dx;
+        g_pvx = 0;
+    }
+    /* Z */
+    g_pz += dz;
+    if(aabb_intersects_world(g_px,g_py,g_pz,hw,hh)){
+        g_pz -= dz;
+        g_pvz = 0;
+    }
+    /* Y */
+    g_py += dy;
+    if(aabb_intersects_world(g_px,g_py,g_pz,hw,hh)){
+        g_py -= dy;
+        if(dy < 0){ g_p_on_ground = 1; }
+        g_pvy = 0;
+    } else {
+        if(dy < 0) g_p_on_ground = 0;
+    }
+}
+
+static void game_reset_player(void){
+    g_px=32.5f; g_py=6.0f; g_pz=32.5f;
+    g_pvx=0; g_pvy=0; g_pvz=0;
+    g_pyaw=0.8f; g_ppitch=-0.25f;
+    g_p_on_ground=0;
+    g_p_health=20;
+    g_p_hurt_ticks=0;
+}
+
+static void ui_build_screen(void);
+
+static void game_enter(void){
+    if(!g_world_ready) world_gen_flat();
+    load_block_textures();
+    game_reset_player();
+    g_dummy.x=36.5f; g_dummy.y=5.0f; g_dummy.z=36.5f; g_dummy.hp=20.0f; g_dummy.alive=1; g_dummy.respawn=0; g_dummy.hurt=0;
+    g_inv_open = 0;
+    g_mouse_captured = 1;
+    g_last_mouse_x = g_mouse_x;
+    g_last_mouse_y = g_mouse_y;
+    g_return_to_pause = 0;
+    ShowCursor(FALSE);
+    g_screen = SCR_GAME;
+}
+
+static void game_pause(void){
+    g_mouse_captured = 0;
+    ShowCursor(TRUE);
+    g_screen = SCR_PAUSE;
+    ui_build_screen();
+}
+
+static void dx_draw_face3d(Tex *t, Vtx *verts6, const float *mvp, float r,float g,float b,float a){
+    if(!t || !t->srv){ /* use white */ t=&g_white_tex; }
+    CBCube cb; memcpy(cb.mvp, mvp, sizeof(float)*16);
+    cb.tint[0]=r; cb.tint[1]=g; cb.tint[2]=b; cb.tint[3]=a;
+    void *cm=NULL;
+    if(SUCCEEDED(ID3D10Buffer_Map(g_cb_cube, D3D10_MAP_WRITE_DISCARD, 0, &cm))){ memcpy(cm,&cb,sizeof(cb)); ID3D10Buffer_Unmap(g_cb_cube); }
+    void *vm=NULL;
+    if(SUCCEEDED(ID3D10Buffer_Map(g_vb_cube, D3D10_MAP_WRITE_DISCARD, 0, &vm))){ memcpy(vm, verts6, sizeof(Vtx)*6); ID3D10Buffer_Unmap(g_vb_cube); }
+    UINT stride=sizeof(Vtx), offset=0;
+    ID3D10Device_IASetVertexBuffers(g_dev,0,1,&g_vb_cube,&stride,&offset);
+    ID3D10Device_IASetInputLayout(g_dev,g_il_2d);
+    ID3D10Device_IASetPrimitiveTopology(g_dev,D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D10Device_VSSetShader(g_dev,g_vs_2d);
+    ID3D10Device_PSSetShader(g_dev,g_ps_2d);
+    ID3D10Device_VSSetConstantBuffers(g_dev,0,1,&g_cb_cube);
+    ID3D10Device_PSSetConstantBuffers(g_dev,0,1,&g_cb_cube);
+    ID3D10Device_PSSetShaderResources(g_dev,0,1,&t->srv);
+    ID3D10SamplerState *smp=g_sampler_point;
+    ID3D10Device_PSSetSamplers(g_dev,0,1,&smp);
+    ID3D10Device_OMSetDepthStencilState(g_dev,g_ds_on,0);
+    ID3D10Device_Draw(g_dev,6,0);
+}
+
+static void game_build_mvp(float *out){
+    float aspect = (float)g_width / (float)g_height;
+    if(aspect <= 0.001f) aspect=1.0f;
+    float proj[16]; mat_perspective(proj, g_opt_fov * (float)M_PI / 180.0f, aspect, 0.05f, 120.0f);
+    float rx[16], ry[16], t[16], tmp[16], view[16];
+    mat_rotation_x(rx, -g_ppitch);
+    mat_rotation_y(ry, -g_pyaw);
+    /* view = rx * ry * translate(-pos) */
+    float eyeY = g_py + 1.62f;
+    mat_identity(t); t[12] = -g_px; t[13] = -eyeY; t[14] = -g_pz;
+    mat_mul(tmp, ry, t);
+    mat_mul(view, rx, tmp);
+    mat_mul(out, proj, view);
+}
+
+static void draw_block_face(int x,int y,int z,int face, const float *mvp){
+    /* face: 0=+Y top,1=-Y bottom,2=+Z south,3=-Z north,4=+X east,5=-X west */
+    int b = world_get(x,y,z);
+    if(b==0) return;
+    Tex *tex = tex_for_block_face(b, face==0?0:(face==1?1:2));
+    float cr,cg,cb; block_color(b,&cr,&cg,&cb);
+    float shade = 1.0f;
+    if(face==0) shade=1.0f;
+    else if(face==1) shade=0.5f;
+    else if(face==2 || face==3) shade=0.8f;
+    else shade=0.65f;
+    /* tint green for grass top */
+    if(b==1 && face==0){ cr=0.52f; cg=0.86f; cb=0.38f; }
+    else if(b==6){ cr=0.35f; cg=0.75f; cb=0.30f; }
+    cr*=shade; cg*=shade; cb*=shade;
+    float x0=(float)x, y0=(float)y, z0=(float)z, x1=x0+1, y1=y0+1, z1=z0+1;
+    Vtx v[6];
+    if(face==0){ /* top +Y */
+        Vtx a={x0,y1,z1,0,1,1,1,1,1}; Vtx bb={x1,y1,z1,1,1,1,1,1,1}; Vtx c={x1,y1,z0,1,0,1,1,1,1}; Vtx d={x0,y1,z0,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    } else if(face==1){ /* bottom -Y */
+        Vtx a={x0,y0,z0,0,1,1,1,1,1}; Vtx bb={x1,y0,z0,1,1,1,1,1,1}; Vtx c={x1,y0,z1,1,0,1,1,1,1}; Vtx d={x0,y0,z1,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    } else if(face==2){ /* +Z */
+        Vtx a={x0,y0,z1,0,1,1,1,1,1}; Vtx bb={x1,y0,z1,1,1,1,1,1,1}; Vtx c={x1,y1,z1,1,0,1,1,1,1}; Vtx d={x0,y1,z1,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    } else if(face==3){ /* -Z */
+        Vtx a={x1,y0,z0,0,1,1,1,1,1}; Vtx bb={x0,y0,z0,1,1,1,1,1,1}; Vtx c={x0,y1,z0,1,0,1,1,1,1}; Vtx d={x1,y1,z0,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    } else if(face==4){ /* +X */
+        Vtx a={x1,y0,z1,0,1,1,1,1,1}; Vtx bb={x1,y0,z0,1,1,1,1,1,1}; Vtx c={x1,y1,z0,1,0,1,1,1,1}; Vtx d={x1,y1,z1,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    } else { /* -X */
+        Vtx a={x0,y0,z0,0,1,1,1,1,1}; Vtx bb={x0,y0,z1,1,1,1,1,1,1}; Vtx c={x0,y1,z1,1,0,1,1,1,1}; Vtx d={x0,y1,z0,0,0,1,1,1,1};
+        v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d;
+    }
+    if(!tex || !tex->srv) tex = &g_white_tex;
+    dx_draw_face3d(tex, v, mvp, cr,cg,cb,1.0f);
+}
+
+static void draw_dummy(const float *mvp){
+    if(!g_dummy.alive) return;
+    /* simple red/green box */
+    float x0=g_dummy.x-0.3f, x1=g_dummy.x+0.3f;
+    float y0=g_dummy.y, y1=g_dummy.y+1.8f;
+    float z0=g_dummy.z-0.3f, z1=g_dummy.z+0.3f;
+    float r=0.2f, g=0.75f, b=0.25f;
+    if(g_dummy.hurt > 0) { r=1.0f; g=0.3f; b=0.3f; }
+    Tex *tex=&g_white_tex;
+    Vtx v[6];
+    /* front */
+    Vtx a={x0,y0,z1,0,1,1,1,1,1}; Vtx bb={x1,y0,z1,1,1,1,1,1,1}; Vtx c={x1,y1,z1,1,0,1,1,1,1}; Vtx d={x0,y1,z1,0,0,1,1,1,1};
+    v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d; dx_draw_face3d(tex,v,mvp,r,g,b,1);
+    /* back */
+    a=(Vtx){x1,y0,z0,0,1,1,1,1,1}; bb=(Vtx){x0,y0,z0,1,1,1,1,1,1}; c=(Vtx){x0,y1,z0,1,0,1,1,1,1}; d=(Vtx){x1,y1,z0,0,0,1,1,1,1};
+    v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d; dx_draw_face3d(tex,v,mvp,r*0.8f,g*0.8f,b*0.8f,1);
+    /* left */
+    a=(Vtx){x0,y0,z0,0,1,1,1,1,1}; bb=(Vtx){x0,y0,z1,1,1,1,1,1,1}; c=(Vtx){x0,y1,z1,1,0,1,1,1,1}; d=(Vtx){x0,y1,z0,0,0,1,1,1,1};
+    v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d; dx_draw_face3d(tex,v,mvp,r*0.7f,g*0.7f,b*0.7f,1);
+    /* right */
+    a=(Vtx){x1,y0,z1,0,1,1,1,1,1}; bb=(Vtx){x1,y0,z0,1,1,1,1,1,1}; c=(Vtx){x1,y1,z0,1,0,1,1,1,1}; d=(Vtx){x1,y1,z1,0,0,1,1,1,1};
+    v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d; dx_draw_face3d(tex,v,mvp,r*0.7f,g*0.7f,b*0.7f,1);
+    /* top */
+    a=(Vtx){x0,y1,z1,0,1,1,1,1,1}; bb=(Vtx){x1,y1,z1,1,1,1,1,1,1}; c=(Vtx){x1,y1,z0,1,0,1,1,1,1}; d=(Vtx){x0,y1,z0,0,0,1,1,1,1};
+    v[0]=a;v[1]=bb;v[2]=c;v[3]=a;v[4]=c;v[5]=d; dx_draw_face3d(tex,v,mvp,r,g,b,1);
+}
+
+static void game_render_3d(void){
+    float mvp[16]; game_build_mvp(mvp);
+    /* sky is clear color already */
+    /* draw blocks near player */
+    int px=(int)floorf(g_px), py=(int)floorf(g_py), pz=(int)floorf(g_pz);
+    int r=20;
+    for(int y=0;y<GH;y++){
+        if(y < py-r || y > py+r) continue;
+        for(int z=pz-r; z<=pz+r; z++){
+            for(int x=px-r; x<=px+r; x++){
+                unsigned char b = world_get(x,y,z);
+                if(b==0) continue;
+                /* only exposed faces */
+                if(world_get(x,y+1,z)==0) draw_block_face(x,y,z,0,mvp);
+                if(world_get(x,y-1,z)==0) draw_block_face(x,y,z,1,mvp);
+                if(world_get(x,y,z+1)==0) draw_block_face(x,y,z,2,mvp);
+                if(world_get(x,y,z-1)==0) draw_block_face(x,y,z,3,mvp);
+                if(world_get(x+1,y,z)==0) draw_block_face(x,y,z,4,mvp);
+                if(world_get(x-1,y,z)==0) draw_block_face(x,y,z,5,mvp);
+            }
+        }
+    }
+    draw_dummy(mvp);
+    /* restore 2D */
+    dx_setup_2d();
+}
+
+static void game_render_hud(void){
+    /* crosshair */
+    float cx=g_width*0.5f, cy=g_height*0.5f;
+    draw_rect(cx-8,cy-1,16,2, 1,1,1,0.9f);
+    draw_rect(cx-1,cy-8,2,16, 1,1,1,0.9f);
+
+    /* hotbar */
+    int slotW=40, slotH=40;
+    int totalW=9*slotW;
+    int x0=(g_width-totalW)/2;
+    int y0=g_height-50;
+    for(int i=0;i<9;i++){
+        int sx=x0+i*slotW;
+        int sel = (i==g_hotbar_sel);
+        draw_rect((float)sx,(float)y0,(float)slotW,(float)slotH, 0,0,0,0.45f);
+        /* border */
+        float br=sel?1.0f:0.35f; float bg=sel?1.0f:0.35f; float bb=sel?1.0f:0.35f;
+        draw_rect((float)sx,(float)y0,(float)slotW,1,br,bg,bb,1);
+        draw_rect((float)sx,(float)(y0+slotH-1),(float)slotW,1,br,bg,bb,1);
+        draw_rect((float)sx,(float)y0,1,(float)slotH,br,bg,bb,1);
+        draw_rect((float)(sx+slotW-1),(float)y0,1,(float)slotH,br,bg,bb,1);
+        /* item icon (simple colored block / weapon label) */
+        ItemDef *it=&g_hotbar[i];
+        if(it->block_id>0){
+            float r,g,b; block_color(it->block_id,&r,&g,&b);
+            draw_rect((float)sx+8,(float)y0+8,24,24,r,g,b,1);
+        } else {
+            /* weapon icon */
+            const char *ic = "?";
+            if(strstr(it->name,"Sword")) ic="S";
+            else if(strstr(it->name,"Pickaxe")) ic="P";
+            else if(strstr(it->name,"Axe")) ic="A";
+            else if(strstr(it->name,"Bow")) ic="B";
+            draw_text(ic, (float)sx+16, (float)y0+14, 2.0f, 0.9f,0.9f,0.9f,1,1);
+        }
+        /* slot number */
+        char nb[2]; nb[0]=(char)('1'+i); nb[1]=0;
+        draw_text(nb, (float)sx+2, (float)y0+2, 0.75f, 0.8f,0.8f,0.8f,1,0);
+    }
+
+    /* selected item name */
+    draw_text_centered(g_hotbar[g_hotbar_sel].name, g_width*0.5f, (float)(y0-14), 1.0f, 1,1,1,1,1);
+
+    /* health hearts */
+    int hx = x0;
+    int hy = y0 - 12;
+    for(int i=0;i<10;i++){
+        int hpv = (i+1)*2;
+        float r=(g_p_health >= hpv-1)?1.0f:0.2f;
+        float g=(g_p_health >= hpv)?0.1f:0.1f;
+        float b=(g_p_health >= hpv)?0.1f:0.1f;
+        if(g_p_health < hpv-1) { r=0.25f; g=0.1f; b=0.1f; }
+        draw_rect((float)(hx + i*8), (float)hy, 7, 7, r, g, b, 1.0f);
+    }
+
+    /* debug line */
+    char buf[256];
+    _snprintf(buf,sizeof(buf), "MCBlood 26.4.1 Flat World | XYZ: %.1f %.1f %.1f | Mode: %s", g_px,g_py,g_pz, g_game_mode==0?"Survival":"Creative");
+    buf[255]=0;
+    draw_text(buf, 4, 4, 1.0f, 1,1,1,1, 1);
+    draw_text("WASD move  SPACE jump  LMB attack/break  RMB place  1-9 hotbar  E inventory  ESC pause", 4, 16, 1.0f, 0.85f,0.85f,0.85f,1, 1);
+
+    /* target dummy status */
+    if(g_dummy.alive){
+        _snprintf(buf,sizeof(buf), "Dummy: %.0f HP (hit with weapon to test combat)", g_dummy.hp);
+        draw_text(buf, 4, 28, 1.0f, 0.6f,1.0f,0.6f,1,1);
+    } else {
+        _snprintf(buf,sizeof(buf), "Dummy: respawning %.1fs", g_dummy.respawn);
+        draw_text(buf, 4, 28, 1.0f, 1.0f,0.7f,0.3f,1,1);
+    }
+}
+
+static void game_render_inventory(void){
+    /* dim background */
+    draw_rect(0,0,(float)g_width,(float)g_height,0,0,0,0.55f);
+    int panelW = 360; int panelH = 220;
+    int px0 = (g_width-panelW)/2;
+    int py0 = (g_height-panelH)/2;
+    draw_rect((float)px0,(float)py0,(float)panelW,(float)panelH, 0.35f,0.35f,0.35f,0.96f);
+    draw_rect((float)px0,(float)py0,(float)panelW,2,0.8f,0.8f,0.8f,1);
+    draw_rect((float)px0,(float)(py0+panelH-2),(float)panelW,2,0.2f,0.2f,0.2f,1);
+    draw_text_centered("Inventory", g_width*0.5f, (float)py0+10, 1.0f, 1,1,1,1,1);
+
+    /* simple 9x3 grid */
+    int slot=36;
+    int gx = px0 + (panelW - 9*slot)/2;
+    int gy = py0 + 40;
+    for(int row=0;row<3;row++){
+        for(int col=0;col<9;col++){
+            int idx=row*9+col;
+            int sx=gx+col*slot; int sy=gy+row*slot;
+            draw_rect((float)sx,(float)sy,(float)slot-2,(float)slot-2,0.15f,0.15f,0.15f,1);
+            /* fill first row with hotbar items */
+            if(row==2){
+                ItemDef *it=&g_hotbar[col];
+                if(it->block_id>0){ float r,g,b; block_color(it->block_id,&r,&g,&b); draw_rect((float)sx+6,(float)sy+6,22,22,r,g,b,1); }
+                else { const char *ic = strstr(it->name,"Sword")?"S":strstr(it->name,"Pickaxe")?"P":strstr(it->name,"Axe")?"A":"B"; draw_text(ic,(float)sx+12,(float)sy+10,2,1,1,1,1,1); }
+            } else if(row==0 && col<5){
+                /* some blocks */
+                int bid = col+1; float r,g,b; block_color(bid,&r,&g,&b); draw_rect((float)sx+6,(float)sy+6,22,22,r,g,b,1);
+            }
+        }
+    }
+    draw_text_centered("E to close | 1-9 select hotbar | LMB attack/break | RMB place", g_width*0.5f, (float)(py0+panelH-24), 1.0f, 0.8f,0.8f,0.8f,1,1);
+}
+
+static void game_tick(float dt){
+    if(g_screen != SCR_GAME || g_inv_open) return;
+    if(dt > 0.05f) dt = 0.05f;
+    if(g_dummy.hurt > 0){ g_dummy.hurt -= dt; if(g_dummy.hurt < 0) g_dummy.hurt = 0; }
+    if(!g_dummy.alive){
+        g_dummy.respawn -= dt;
+        if(g_dummy.respawn <= 0){ g_dummy.alive=1; g_dummy.hp=20.0f; g_dummy.hurt=0; g_dummy.x=36.5f; g_dummy.y=5.0f; g_dummy.z=36.5f; }
+    }
+
+    /* mouse look */
+    if(g_mouse_captured){
+        /* use accumulated delta from WM_MOUSEMOVE */
+        float mdx = (float)g_mouse_dx_accum;
+        float mdy = (float)g_mouse_dy_accum;
+        g_mouse_dx_accum = 0; g_mouse_dy_accum = 0;
+        float sens = g_opt_sensitivity * 0.0008f;
+        g_pyaw += mdx * sens;
+        g_ppitch -= mdy * sens;
+        if(g_ppitch > 1.55f) g_ppitch = 1.55f;
+        if(g_ppitch < -1.55f) g_ppitch = -1.55f;
+    }
+
+    /* movement */
+    float speed = g_keys[VK_CONTROL] ? 5.6f : 4.3f; /* sprint/normal (blocks/sec approx) */
+    if(g_game_mode==1) speed = 8.0f;
+    float wishx=0, wishz=0;
+    float cyaw = cosf(g_pyaw), syaw = sinf(g_pyaw);
+    float fx = syaw, fz = -cyaw; /* forward */
+    float rx = cyaw, rz = syaw;  /* right */
+    if(g_keys['W']) { wishx += fx; wishz += fz; }
+    if(g_keys['S']) { wishx -= fx; wishz -= fz; }
+    if(g_keys['D']) { wishx += rx; wishz += rz; }
+    if(g_keys['A']) { wishx -= rx; wishz -= rz; }
+    float len = sqrtf(wishx*wishx + wishz*wishz);
+    if(len > 0.001f){ wishx = wishx/len*speed; wishz = wishz/len*speed; }
+
+    /* gravity / jump (Minecraft-like) */
+    float gravity = -28.0f; /* blocks/s^2 */
+    if(g_game_mode==1){
+        if(g_keys[VK_SPACE]) g_pvy = 6.0f;
+        else if(g_keys[VK_SHIFT]) g_pvy = -6.0f;
+        else g_pvy = 0.0f;
+        g_p_on_ground = 0;
+    } else {
+        if(g_p_on_ground && g_keys[VK_SPACE]){
+            g_pvy = 9.0f; /* jump */
+            g_p_on_ground = 0;
+        }
+        g_pvy += gravity * dt;
+        if(g_pvy < -50.0f) g_pvy = -50.0f;
+    }
+
+    float dx = wishx * dt;
+    float dy = g_pvy * dt;
+    float dz = wishz * dt;
+
+    g_p_on_ground = 0;
+    player_move_axis(dx, dy, dz);
+
+    /* fall out of world */
+    if(g_py < -20.0f){ game_reset_player(); g_p_health -= 4; if(g_p_health < 0) g_p_health = 0; }
+}
+
+static int game_raycast(float maxd, int *outx,int *outy,int *outz,int *outnx,int *outny,int *outnz){
+    /* simple DDA voxel raycast */
+    float ox=g_px, oy=g_py+1.62f, oz=g_pz;
+    float dx=sinf(g_pyaw)*cosf(g_ppitch);
+    float dy=sinf(g_ppitch);
+    float dz=-cosf(g_pyaw)*cosf(g_ppitch);
+    float len=sqrtf(dx*dx+dy*dy+dz*dz); if(len<0.0001f) return 0; dx/=len;dy/=len;dz/=len;
+    int x=(int)floorf(ox), y=(int)floorf(oy), z=(int)floorf(oz);
+    int stepX = dx>0?1:-1, stepY=dy>0?1:-1, stepZ=dz>0?1:-1;
+    float tDeltaX = dx==0?1e30f:fabsf(1.0f/dx);
+    float tDeltaY = dy==0?1e30f:fabsf(1.0f/dy);
+    float tDeltaZ = dz==0?1e30f:fabsf(1.0f/dz);
+    float tMaxX = dx==0?1e30f:((dx>0?(x+1-ox):(ox-x)) * tDeltaX);
+    float tMaxY = dy==0?1e30f:((dy>0?(y+1-oy):(oy-y)) * tDeltaY);
+    float tMaxZ = dz==0?1e30f:((dz>0?(z+1-oz):(oz-z)) * tDeltaZ);
+    int nx=0,ny=0,nz=0;
+    float t=0;
+    for(int i=0;i<256;i++){
+        if(is_solid_block(world_get(x,y,z))){
+            *outx=x;*outy=y;*outz=z;*outnx=nx;*outny=ny;*outnz=nz; return 1;
+        }
+        if(tMaxX < tMaxY){
+            if(tMaxX < tMaxZ){ t=tMaxX; tMaxX+=tDeltaX; x+=stepX; nx=-stepX;ny=0;nz=0; }
+            else { t=tMaxZ; tMaxZ+=tDeltaZ; z+=stepZ; nx=0;ny=0;nz=-stepZ; }
+        } else {
+            if(tMaxY < tMaxZ){ t=tMaxY; tMaxY+=tDeltaY; y+=stepY; nx=0;ny=-stepY;nz=0; }
+            else { t=tMaxZ; tMaxZ+=tDeltaZ; z+=stepZ; nx=0;ny=0;nz=-stepZ; }
+        }
+        if(t > maxd) break;
+    }
+    return 0;
+}
+
+static void game_attack_or_break(void){
+    if(g_inv_open) return;
+    /* check dummy hit first */
+    if(g_dummy.alive){
+        float ox=g_px, oy=g_py+1.62f, oz=g_pz;
+        float dx=sinf(g_pyaw)*cosf(g_ppitch);
+        float dy=sinf(g_ppitch);
+        float dz=-cosf(g_pyaw)*cosf(g_ppitch);
+        float len=sqrtf(dx*dx+dy*dy+dz*dz); if(len>0.0001f){ dx/=len;dy/=len;dz/=len; }
+        /* ray vs dummy AABB */
+        float minx=g_dummy.x-0.35f, maxx=g_dummy.x+0.35f;
+        float miny=g_dummy.y, maxy=g_dummy.y+1.85f;
+        float minz=g_dummy.z-0.35f, maxz=g_dummy.z+0.35f;
+        float tmin=0.0f, tmax=6.0f;
+        int hit=1;
+        float t1,t2;
+        if(fabsf(dx)<0.0001f){ if(ox<minx||ox>maxx) hit=0; } else { t1=(minx-ox)/dx; t2=(maxx-ox)/dx; if(t1>t2){float tmp=t1;t1=t2;t2=tmp;} if(t1>tmin)tmin=t1; if(t2<tmax)tmax=t2; if(tmin>tmax) hit=0; }
+        if(fabsf(dy)<0.0001f){ if(oy<miny||oy>maxy) hit=0; } else { t1=(miny-oy)/dy; t2=(maxy-oy)/dy; if(t1>t2){float tmp=t1;t1=t2;t2=tmp;} if(t1>tmin)tmin=t1; if(t2<tmax)tmax=t2; if(tmin>tmax) hit=0; }
+        if(fabsf(dz)<0.0001f){ if(oz<minz||oz>maxz) hit=0; } else { t1=(minz-oz)/dz; t2=(maxz-oz)/dz; if(t1>t2){float tmp=t1;t1=t2;t2=tmp;} if(t1>tmin)tmin=t1; if(t2<tmax)tmax=t2; if(tmin>tmax) hit=0; }
+        if(hit && tmax>=0 && tmin <= 5.0f){
+            ItemDef *it=&g_hotbar[g_hotbar_sel];
+            float dmg = it->is_weapon ? it->damage : 1.0f;
+            g_dummy.hp -= dmg;
+            g_dummy.hurt = 0.25f;
+            play_click();
+            if(g_dummy.hp <= 0){ g_dummy.alive=0; g_dummy.respawn=3.0f; }
+            return;
+        }
+    }
+    /* break block */
+    int bx,by,bz,nx,ny,nz;
+    if(game_raycast(5.0f,&bx,&by,&bz,&nx,&ny,&nz)){
+        unsigned char b = world_get(bx,by,bz);
+        if(b!=7){ /* don't break bedrock */
+            world_set(bx,by,bz,0);
+            play_click();
+        }
+    }
+}
+
+static void game_place_block(void){
+    if(g_inv_open) return;
+    ItemDef *it=&g_hotbar[g_hotbar_sel];
+    if(it->block_id <= 0) return;
+    int bx,by,bz,nx,ny,nz;
+    if(game_raycast(5.0f,&bx,&by,&bz,&nx,&ny,&nz)){
+        int px2=bx+nx, py2=by+ny, pz2=bz+nz;
+        /* don't place inside player */
+        if(!(px2 >= (int)floorf(g_px-0.3f) && px2 <= (int)floorf(g_px+0.3f) && py2 >= (int)floorf(g_py) && py2 <= (int)floorf(g_py+1.8f) && pz2 >= (int)floorf(g_pz-0.3f) && pz2 <= (int)floorf(g_pz+0.3f))){
+            world_set(px2,py2,pz2,(unsigned char)it->block_id);
+            play_click();
+        }
+    }
+}
+
+static void layout_pause(void){
+    ui_clear();
+    int w=g_width,h=g_height;
+    ui_add_btn((float)(w/2 - 100), (float)(h/2 - 48), 200, 20, "Back to Game", 1);
+    ui_add_btn((float)(w/2 - 100), (float)(h/2 - 24), 200, 20, "Options...", 1);
+    ui_add_btn((float)(w/2 - 100), (float)(h/2 + 0), 200, 20, "Quit to Title", 1);
+}
 static void layout_title(void){
     ui_clear();
     int w = g_width, h = g_height;
@@ -1438,6 +2048,8 @@ static void ui_build_screen(void){
         case SCR_ACCESSIBILITY: layout_accessibility(); break;
         case SCR_SKIN: layout_skin(); break;
         case SCR_CREDITS: layout_credits(); break;
+        case SCR_PAUSE: layout_pause(); break;
+        default: ui_clear(); break;
     }
 }
 
@@ -1461,7 +2073,7 @@ static void on_button_click(const char *label){
     /* Singleplayer */
     if(g_screen==SCR_SINGLEPLAYER){
         if(strcmp(label,"Create New World")==0){ ui_go(SCR_CREATE_WORLD); return; }
-        if(strcmp(label,"Play Selected World")==0){ open_modal("Worldgen Milestone Coming Next - UI Parity Active"); return; }
+        if(strcmp(label,"Play Selected World")==0){ game_enter(); return; }
         if(strcmp(label,"Back")==0){ ui_go(SCR_TITLE); return; }
         if(strcmp(label,"Edit")==0 || strcmp(label,"Delete")==0 || strcmp(label,"Re-Create")==0){ open_modal("No world selected."); return; }
     }
@@ -1469,7 +2081,7 @@ static void on_button_click(const char *label){
     /* Create World */
     if(g_screen==SCR_CREATE_WORLD){
         if(strcmp(label,"More World Options...")==0){ open_modal("More World Options coming in worldgen milestone."); return; }
-        if(strcmp(label,"Create New World")==0){ open_modal("Worldgen Milestone Coming Next - UI Parity Active"); return; }
+        if(strcmp(label,"Create New World")==0){ game_enter(); return; }
         if(strcmp(label,"Cancel")==0){ ui_go(SCR_SINGLEPLAYER); return; }
     }
 
@@ -1504,7 +2116,7 @@ static void on_button_click(const char *label){
         if(strcmp(label,"Resource Packs...")==0){ open_modal("Resource Packs screen coming in a later milestone."); return; }
         if(strcmp(label,"Accessibility Settings...")==0){ ui_go(SCR_ACCESSIBILITY); return; }
         if(strcmp(label,"Credits & Attribution...")==0){ ui_go(SCR_CREDITS); return; }
-        if(strcmp(label,"Done")==0){ ui_go(SCR_TITLE); return; }
+        if(strcmp(label,"Done")==0){ if(g_return_to_pause){ g_screen=SCR_PAUSE; ui_build_screen(); } else { ui_go(SCR_TITLE); } return; }
     }
 
     if(g_screen==SCR_SOUND_OPTIONS){ if(strcmp(label,"Done")==0){ ui_go(SCR_OPTIONS); return; } }
@@ -1523,6 +2135,13 @@ static void on_button_click(const char *label){
                 return;
             }
         }
+    }
+
+    /* Pause */
+    if(g_screen==SCR_PAUSE){
+        if(strcmp(label,"Back to Game")==0){ g_mouse_captured=1; ShowCursor(FALSE); g_screen=SCR_GAME; return; }
+        if(strcmp(label,"Options...")==0){ g_return_to_pause=1; ui_go(SCR_OPTIONS); return; }
+        if(strcmp(label,"Quit to Title")==0){ g_return_to_pause=0; g_mouse_captured=0; ShowCursor(TRUE); ui_go(SCR_TITLE); return; }
     }
 }
 
@@ -1642,8 +2261,9 @@ static void ui_update(void){
         else if(g_screen==SCR_TITLE) { /* do nothing like MC */ }
         else if(g_screen==SCR_CREATE_WORLD) { play_click(); ui_go(SCR_SINGLEPLAYER); }
         else if(g_screen==SCR_ADD_SERVER || g_screen==SCR_DIRECT_CONNECT) { play_click(); ui_go(SCR_MULTIPLAYER); }
-        else if(g_screen==SCR_OPTIONS || g_screen==SCR_CREDITS) { play_click(); ui_go(SCR_TITLE); }
+        else if(g_screen==SCR_OPTIONS || g_screen==SCR_CREDITS) { play_click(); if(g_return_to_pause){ g_screen=SCR_PAUSE; ui_build_screen(); } else { ui_go(SCR_TITLE); } }
         else if(g_screen==SCR_SOUND_OPTIONS || g_screen==SCR_VIDEO_SETTINGS || g_screen==SCR_CONTROLS || g_screen==SCR_LANGUAGE || g_screen==SCR_ACCESSIBILITY || g_screen==SCR_SKIN) { play_click(); ui_go(SCR_OPTIONS); }
+        else if(g_screen==SCR_PAUSE) { play_click(); g_mouse_captured=1; ShowCursor(FALSE); g_screen=SCR_GAME; }
         else { play_click(); ui_go(SCR_TITLE); }
     }
     esc_was = g_keys[VK_ESCAPE];
@@ -1992,9 +2612,82 @@ static int mb_run_ui_impl(int smoke_only){
         if(dt < 0) dt = 0; if(dt > 0.1f) dt = 0.1f;
         last = now;
         g_time_s += dt;
-        /* MC panorama spin: spin += realtimeDeltaTicks * panoramaSpeed * 0.1F
-           realtimeDeltaTicks ~ dt*20, panoramaSpeed=1.0 => 2 deg/sec base, visible slow rotation */
+        /* MC panorama spin */
         g_panorama_spin += dt * 20.0f * 1.0f * 0.1f;
+
+        /* Game input/mode handling */
+        if(g_screen == SCR_GAME){
+            /* mouse capture delta */
+            if(g_mouse_captured){
+                POINT cur; GetCursorPos(&cur);
+                POINT center; center.x = g_width/2; center.y = g_height/2; ClientToScreen(g_hwnd, &center);
+                g_mouse_dx_accum += (int)(cur.x - center.x);
+                g_mouse_dy_accum += (int)(cur.y - center.y);
+                SetCursorPos(center.x, center.y);
+            }
+            /* key toggles */
+            static int e_was=0, esc_was_g=0, lmb_was=0, rmb_was=0;
+            if(g_keys['E'] && !e_was){ g_inv_open = !g_inv_open; if(g_inv_open){ g_mouse_captured=0; ShowCursor(TRUE);} else { g_mouse_captured=1; ShowCursor(FALSE); g_last_mouse_x=g_mouse_x; g_last_mouse_y=g_mouse_y; } }
+            e_was = g_keys['E'];
+            if(g_keys[VK_ESCAPE] && !esc_was_g){
+                if(g_inv_open){ g_inv_open=0; g_mouse_captured=1; ShowCursor(FALSE); }
+                else { game_pause(); }
+            }
+            esc_was_g = g_keys[VK_ESCAPE];
+            /* hotbar select */
+            for(int k=0;k<9;k++){ if(g_keys['1'+k]) g_hotbar_sel = k; }
+            /* mouse buttons: use GetAsyncKeyState for RMB too */
+            int lmb = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            int rmb = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+            if(lmb && !lmb_was && g_mouse_captured && !g_inv_open){ game_attack_or_break(); }
+            if(rmb && !rmb_was && g_mouse_captured && !g_inv_open){ game_place_block(); }
+            lmb_was=lmb; rmb_was=rmb;
+
+            game_tick(dt);
+
+            /* render 3D world */
+            /* sky clear */
+            float sky[4] = {0.53f, 0.71f, 0.95f, 1.0f};
+            ID3D10Device_ClearRenderTargetView(g_dev, g_rtv, sky);
+            if(g_dsv) ID3D10Device_ClearDepthStencilView(g_dev, g_dsv, D3D10_CLEAR_DEPTH, 1.0f, 0);
+            dx_setup_2d();
+            game_render_3d();
+            dx_setup_2d();
+            game_render_hud();
+            if(g_inv_open) game_render_inventory();
+            dx_flush_quads();
+            IDXGISwapChain_Present(g_swap, 1, 0);
+            mb_sleep_ms_impl(1);
+            continue;
+        }
+
+        if(g_screen == SCR_PAUSE){
+            /* pause screen uses normal UI but keep world frozen in background (just darken) */
+            static int esc_was_p = 0;
+            if(g_keys[VK_ESCAPE] && !esc_was_p){
+                g_mouse_captured=1; ShowCursor(FALSE); g_screen=SCR_GAME; mb_sleep_ms_impl(100);
+            }
+            esc_was_p = g_keys[VK_ESCAPE];
+            ui_update();
+            float sky[4] = {0.25f,0.33f,0.45f,1.0f};
+            ID3D10Device_ClearRenderTargetView(g_dev, g_rtv, sky);
+            if(g_dsv) ID3D10Device_ClearDepthStencilView(g_dev, g_dsv, D3D10_CLEAR_DEPTH, 1.0f, 0);
+            dx_setup_2d();
+            /* draw paused world behind */
+            game_render_3d();
+            dx_setup_2d();
+            draw_rect(0,0,(float)g_width,(float)g_height,0,0,0,0.45f);
+            draw_text_centered("Game Menu", (float)g_width/2, (float)g_height/2 - 80, 2.0f, 1,1,1,1,1);
+            for(int i=0;i<g_btn_count;i++) draw_mc_button(&g_btns[i]);
+            for(int i=0;i<g_slider_count;i++) draw_mc_slider(&g_sliders[i]);
+            for(int i=0;i<g_toggle_count;i++) draw_mc_toggle(&g_toggles[i]);
+            for(int i=0;i<g_input_count;i++) draw_mc_input(&g_inputs[i]);
+            draw_modal();
+            dx_flush_quads();
+            IDXGISwapChain_Present(g_swap, 1, 0);
+            mb_sleep_ms_impl(1);
+            continue;
+        }
 
         ui_update();
 
