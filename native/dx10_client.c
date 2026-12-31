@@ -434,6 +434,14 @@ static void dx_flush_quads(void){
         ID3D10Buffer_Unmap(g_vb_2d);
     } else { g_quadcount=0; return; }
     UINT stride=sizeof(Vtx), offset=0;
+    ID3D10Device_OMSetRenderTargets(g_dev, 1, &g_rtv, g_dsv);
+    dx_set_viewport((float)g_width,(float)g_height);
+    ID3D10Device_OMSetBlendState(g_dev, g_blend, NULL, 0xffffffff);
+    ID3D10Device_RSSetState(g_dev, g_rast);
+    ID3D10Device_IASetInputLayout(g_dev, g_il_2d);
+    ID3D10Device_IASetPrimitiveTopology(g_dev, D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D10Device_VSSetShader(g_dev, g_vs_2d);
+    ID3D10Device_PSSetShader(g_dev, g_ps_2d);
     ID3D10Device_IASetVertexBuffers(g_dev, 0, 1, &g_vb_2d, &stride, &offset);
 
     CBCube cb;
@@ -2519,6 +2527,9 @@ static void draw_screen(void){
     for(int i=0;i<g_btn_count;i++) draw_mc_button(&g_btns[i]);
     for(int i=0;i<g_slider_count;i++) draw_mc_slider(&g_sliders[i]);
     for(int i=0;i<g_toggle_count;i++) draw_mc_toggle(&g_toggles[i]);
+
+    /* debug: visible marker to confirm 2D pipeline */
+    draw_rect(6,6,80,20, 0.0f,1.0f,0.0f,0.95f);
     for(int i=0;i<g_input_count;i++) draw_mc_input(&g_inputs[i]);
 
     /* footer on title */
@@ -2636,6 +2647,9 @@ static void load_assets(void){
     load_tex_if_exists(&g_tex_btn_hi, "button_highlighted.png");
     load_tex_if_exists(&g_tex_btn_dis, "button_disabled.png");
     g_btn_tex_ok = (g_tex_btn.srv!=NULL);
+    /* TEMP: force visible programmatic UI while diagnosing texture draw */
+    g_btn_tex_ok = 0;
+    g_logo_ok = 0;
     load_tex_if_exists(&g_tex_slider, "slider.png");
     load_tex_if_exists(&g_tex_slider_handle, "slider_handle.png");
     load_tex_if_exists(&g_tex_slider_handle_hi, "slider_handle_highlighted.png");
