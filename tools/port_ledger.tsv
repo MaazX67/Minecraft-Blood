@@ -1,0 +1,9 @@
+﻿status	java_class	java_method	blood_module	blood_symbol	notes
+TODO	net.minecraft.util.Mth	sin(float)	src/jmath.blood	mth_sin	Use 65536-entry lookup table; verify bit/float parity
+TODO	net.minecraft.util.Mth	cos(float)	src/jmath.blood	mth_cos	Derived from sin table
+TODO	net.minecraft.util.Mth	floor(double)	src/jmath.blood	mth_floor	Match Java floor semantics
+TODO	net.minecraft.util.Mth	clamp(double,double,double)	src/jmath.blood	mth_clamp	Also int/float variants as needed
+TODO	net.minecraft.world.level.levelgen.Xoroshiro128PlusPlus	nextLong()	src/rng.blood	xoroshiro_next_long	Bit-for-bit
+TODO	net.minecraft.world.level.levelgen.LegacyRandomSource	next(int)	src/rng.blood	legacy_next	Bit-for-bit
+TODO	net.minecraft.world.phys.AABB	collide(Vec3,AABB,Level)	src/aabb.blood	aabb_collide	Axis-resolved collision
+TODO	net.minecraft.world.entity.LivingEntity	travel(Vec3)	src/physics.blood	living_travel	Gravity/drag/input/jump/sneak

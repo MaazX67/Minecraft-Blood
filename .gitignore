@@ -1,26 +1,27 @@
-# Build outputs
-/dist/
+﻿# Local-only (NEVER commit Mojang code/assets/jars or decompiled output)
+.local/
+*.jar
+*.class
+
+# Blood build/cache
+.blood/
+.build/
+build/
+dist/
+out/
 target/
 *.exe
 *.pdb
 *.obj
+*.ilk
 
-# Allow bundled Blood compiler for CI
-!tools/blood/blood.exe
+# Tooling caches
+__pycache__/
+*.pyc
 
-# Local reference captures (may contain Mojang-copyright screenshots)
-.local/
-*.png
-*.jpg
-*.jpeg
-
-# OS/editor
+# OS/editor noise
 .DS_Store
 Thumbs.db
+*.log
 .vscode/
 .idea/
-
-# Logs/temp
-*.log
-tmp/
-temp/
