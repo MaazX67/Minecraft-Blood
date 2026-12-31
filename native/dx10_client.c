@@ -46,6 +46,12 @@ static uint64_t g_time_ms_stub = 0;
 
 #define WND_W_DEF 854
 #define WND_H_DEF 480
+#define MAX_BTNS 64
+#define MAX_SLIDERS 32
+#define MAX_TOGGLES 32
+#define MAX_LABELS 48
+#define MAX_TEXTINPUTS 8
+#define MAX_LISTITEMS 64
 
 static HWND g_hwnd = NULL;
 static int g_should_close = 0;
@@ -160,7 +166,7 @@ static void dx_release(void *p){ if(p){ IUnknown_Release((IUnknown*)p); } }
 
 static int dx_create_rtv(void){
     ID3D10Texture2D *back=NULL;
-    HRESULT hr = IDXGISwapChain_GetBuffer(g_swap, 0, &IID_ID3D10Texture2D, (void**)&back);
+    HRESULT hr = IDXGISwapChain_GetBuffer(g_swap, 0, &__uuidof(ID3D10Texture2D), (void**)&back);
     if(FAILED(hr) || !back) return 0;
     hr = ID3D10Device_CreateRenderTargetView(g_dev, (ID3D10Resource*)back, NULL, &g_rtv);
     ID3D10Texture2D_Release(back);
@@ -368,10 +374,7 @@ static void dx_set_viewport(float w, float h){
     ID3D10Device_RSSetViewports(g_dev, 1, &vp);
 }
 
-static void dx_begin_frame(void){
-    float clear[4] = {0.0f,0.0f,0.0f,1.0f};
-    ID3D10Device_ClearRenderTargetView(g_dev, g_rtv, clear);
-    if(g_dsv) ID3D10Device_ClearDepthStencilView(g_dev, g_dsv, D3D10_CLEAR_DEPTH, 1.0f, 0);
+static void dx_setup_2d(void){
     ID3D10Device_OMSetRenderTargets(g_dev, 1, &g_rtv, g_dsv);
     dx_set_viewport((float)g_width,(float)g_height);
     ID3D10Device_OMSetBlendState(g_dev, g_blend, NULL, 0xffffffff);
@@ -380,6 +383,14 @@ static void dx_begin_frame(void){
     ID3D10Device_IASetPrimitiveTopology(g_dev, D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D10Device_VSSetShader(g_dev, g_vs_2d);
     ID3D10Device_PSSetShader(g_dev, g_ps_2d);
+    ID3D10Device_OMSetDepthStencilState(g_dev, g_ds_off, 0);
+}
+
+static void dx_begin_frame(void){
+    float clear[4] = {0.1f,0.0f,0.0f,1.0f};
+    ID3D10Device_ClearRenderTargetView(g_dev, g_rtv, clear);
+    if(g_dsv) ID3D10Device_ClearDepthStencilView(g_dev, g_dsv, D3D10_CLEAR_DEPTH, 1.0f, 0);
+    dx_setup_2d();
 }
 
 static void dx_flush_quads(void){
