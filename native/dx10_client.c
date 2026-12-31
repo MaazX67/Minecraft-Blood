@@ -406,6 +406,7 @@ static void dx_set_viewport(float w, float h){
     ID3D10Device_RSSetViewports(g_dev, 1, &vp);
 }
 
+static void log_debug(const char *msg);
 static void dx_setup_2d(void){
     ID3D10Device_OMSetRenderTargets(g_dev, 1, &g_rtv, g_dsv);
     dx_set_viewport((float)g_width,(float)g_height);
