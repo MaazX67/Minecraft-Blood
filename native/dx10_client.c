@@ -17,6 +17,7 @@
 static uint64_t g_time_ms_stub = 0;
 
 #ifdef _WIN32
+#define _CRT_SECURE_NO_WARNINGS
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -868,6 +869,157 @@ static void draw_mc_input(UiTextInput *in){
     draw_text(in->label, in->x, in->y - 10, 1.0f, 0.7f,0.7f,0.7f,1, 1);
     char buf[160]; _snprintf(buf,sizeof(buf), "%s%s", in->value, (in->focused ? "_" : ""));
     draw_text(buf, in->x+4, in->y + (in->h-8)*0.5f, 1.0f, 1,1,1,1, 0);
+}
+
+/* ---------- Asset extraction ---------- */
+static char g_jar_path[MAX_PATH*2] = {0};
+static char g_assets_dir[MAX_PATH*2] = {0};
+static char g_cache_dir[MAX_PATH*2] = {0};
+static int g_assets_ready = 0;
+
+static int file_exists_a(const char *path){ DWORD a = GetFileAttributesA(path); return (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)); }
+static int dir_exists_a(const char *path){ DWORD a = GetFileAttributesA(path); return (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)); }
+
+static void join_path(char *out, size_t outsz, const char *a, const char *b){
+    if(!a) a=""; if(!b) b="";
+    _snprintf(out, outsz, "%s\\%s", a, b);
+    out[outsz-1] = 0;
+}
+
+static void find_jar_and_assets(void){
+    const char *appdata = getenv("APPDATA");
+    if(!appdata) return;
+    char cand[MAX_PATH*2];
+
+    /* Prefer Migurinth 26.4.1 jar */
+    _snprintf(cand,sizeof(cand), "%s\\Migurinth\\meta\\versions\\26.4.1\\26.4.1.jar", appdata);
+    if(file_exists_a(cand)) { strncpy(g_jar_path,cand,sizeof(g_jar_path)-1); g_jar_path[sizeof(g_jar_path)-1]=0; }
+
+    if(!g_jar_path[0]){
+        _snprintf(cand,sizeof(cand), "%s\\.minecraft\\versions\\26.4.1\\26.4.1.jar", appdata);
+        if(file_exists_a(cand)) { strncpy(g_jar_path,cand,sizeof(g_jar_path)-1); g_jar_path[sizeof(g_jar_path)-1]=0; }
+    }
+
+    /* assets root (Migurinth first) */
+    _snprintf(cand,sizeof(cand), "%s\\Migurinth\\meta\\assets", appdata);
+    if(dir_exists_a(cand)) { strncpy(g_assets_dir,cand,sizeof(g_assets_dir)-1); g_assets_dir[sizeof(g_assets_dir)-1]=0; }
+    if(!g_assets_dir[0]){
+        _snprintf(cand,sizeof(cand), "%s\\.minecraft\\assets", appdata);
+        if(dir_exists_a(cand)) { strncpy(g_assets_dir,cand,sizeof(g_assets_dir)-1); g_assets_dir[sizeof(g_assets_dir)-1]=0; }
+    }
+}
+
+static void ensure_cache_dir(void){
+    char tmp[MAX_PATH*2];
+    DWORD n = GetTempPathA((DWORD)sizeof(tmp), tmp);
+    if(n == 0 || n >= sizeof(tmp)) { strcpy(tmp, ".\\"); }
+    _snprintf(g_cache_dir,sizeof(g_cache_dir), "%smcblood_assets_2641", tmp);
+    g_cache_dir[sizeof(g_cache_dir)-1]=0;
+    CreateDirectoryA(g_cache_dir, NULL);
+}
+
+static void run_powershell_hidden(const char *script){
+    char tmp[MAX_PATH*2]; GetTempPathA((DWORD)sizeof(tmp), tmp);
+    char sp[MAX_PATH*2]; _snprintf(sp,sizeof(sp), "%smcblood_extract.ps1", tmp); sp[sizeof(sp)-1]=0;
+    FILE *f = fopen(sp, "wb");
+    if(!f) return;
+    fwrite(script,1,strlen(script),f);
+    fclose(f);
+    char cmd[4096];
+    _snprintf(cmd,sizeof(cmd), "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%s\"", sp);
+    cmd[sizeof(cmd)-1]=0;
+    SHELLEXECUTEINFOA sei; memset(&sei,0,sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = "open";
+    sei.lpFile = "powershell.exe";
+    sei.lpParameters = cmd;
+    sei.nShow = SW_HIDE;
+    if(ShellExecuteExA(&sei)){
+        WaitForSingleObject(sei.hProcess, 60000);
+        CloseHandle(sei.hProcess);
+    }
+    DeleteFileA(sp);
+}
+
+static void extract_assets_from_jar(void){
+    if(!g_jar_path[0] || !g_cache_dir[0]) return;
+    char marker[MAX_PATH*2]; join_path(marker,sizeof(marker), g_cache_dir, "panorama_0.png");
+    if(file_exists_a(marker)) { g_assets_ready = 1; return; }
+
+    char script[16384];
+    _snprintf(script,sizeof(script),
+        "$ErrorActionPreference='SilentlyContinue'\n"
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+        "$jar = '%s'\n"
+        "$out = '%s'\n"
+        "$entries = @(\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_0.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_1.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_2.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_3.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_4.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_5.png',\n"
+        " 'assets/minecraft/textures/gui/title/background/panorama_overlay.png',\n"
+        " 'assets/minecraft/textures/gui/title/minecraft.png',\n"
+        " 'assets/minecraft/textures/gui/title/edition.png',\n"
+        " 'assets/minecraft/textures/font/ascii.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/button.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/button_disabled.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/button_highlighted.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/slider.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/slider_handle.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/widget/slider_handle_highlighted.png',\n"
+        " 'assets/minecraft/textures/gui/options_background.png',\n"
+        " 'assets/minecraft/textures/gui/menu_background.png',\n"
+        " 'assets/minecraft/textures/gui/inworld_menu_background.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/icon/accessibility.png',\n"
+        " 'assets/minecraft/textures/gui/sprites/icon/language.png'\n"
+        ")\n"
+        "try {\n"
+        "  $z = [System.IO.Compression.ZipFile]::OpenRead($jar)\n"
+        "  foreach($n in $entries){\n"
+        "    $e = $z.Entries | Where-Object { $_.FullName -eq $n } | Select-Object -First 1\n"
+        "    if($e){\n"
+        "      $dest = Join-Path $out ([System.IO.Path]::GetFileName($n))\n"
+        "      if($n -like '*inworld_menu_background*'){ $dest = Join-Path $out 'inworld_menu_background.png' }\n"
+        "      elseif($n -like '*menu_background*'){ $dest = Join-Path $out 'menu_background.png' }\n"
+        "      elseif($n -like '*options_background*'){ $dest = Join-Path $out 'options_background.png' }\n"
+        "      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)\n"
+        "    }\n"
+        "  }\n"
+        "  $z.Dispose()\n"
+        "} catch {}\n",
+        g_jar_path, g_cache_dir);
+    run_powershell_hidden(script);
+
+    /* Try to extract click sound from assets objects (indexes/36.json -> objects/<2>/<hash>) */
+    if(g_assets_dir[0]){
+        char script2[8192];
+        _snprintf(script2,sizeof(script2),
+            "$ErrorActionPreference='SilentlyContinue'\n"
+            "$assets='%s'\n"
+            "$out='%s'\n"
+            "$idxPath = Join-Path $assets 'indexes/36.json'\n"
+            "if(!(Test-Path $idxPath)){ $idxPath = Join-Path $assets 'indexes/17.json' }\n"
+            "if(Test-Path $idxPath){\n"
+            "  $j = Get-Content $idxPath -Raw | ConvertFrom-Json\n"
+            "  $key = 'minecraft/sounds/ui/button/click.ogg'\n"
+            "  $o = $j.objects.$key\n"
+            "  if(!$o){ $o = $j.objects.'minecraft/sounds/random/click.ogg' }\n"
+            "  if($o){\n"
+            "    $hash = $o.hash\n"
+            "    $h2 = $hash.Substring(0,2)\n"
+            "    $src = Join-Path $assets ('objects/' + $h2 + '/' + $hash)\n"
+            "    if(Test-Path $src){ Copy-Item $src (Join-Path $out 'click.ogg') -Force }\n"
+            "  }\n"
+            "}\n",
+            g_assets_dir, g_cache_dir);
+        run_powershell_hidden(script2);
+    }
+
+    char marker2[MAX_PATH*2]; join_path(marker2,sizeof(marker2), g_cache_dir, "panorama_0.png");
+    g_assets_ready = file_exists_a(marker2);
 }
 
 /* ---------- Sound ---------- */
