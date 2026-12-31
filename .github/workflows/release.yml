@@ -17,6 +17,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Join-Path $env:RUNNER_TEMP "install.ps1"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1" -OutFile $installer
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File $installer -Version 0.0.28 -NoPathUpdate -InstallRoot "$env:RUNNER_TEMP\blood"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bloodBin = Join-Path $env:RUNNER_TEMP "blood\bin"
+          echo $bloodBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$bloodBin;$env:Path"
+          & (Join-Path $bloodBin "blood.exe") --version
+
       - name: Install LLVM
         shell: pwsh
         run: |
@@ -29,37 +42,38 @@ jobs:
       - name: Show toolchain
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           clang --version
           where.exe lld-link
-          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
-          & $blood --version
+          blood --version
 
       - name: Check
         shell: pwsh
         run: |
-          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
-          & $blood check
+          $ErrorActionPreference = "Stop"
+          blood check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test (VM)
         shell: pwsh
         run: |
-          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
-          & $blood test --engine vm
+          $ErrorActionPreference = "Stop"
+          blood test --engine vm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build EXE
         shell: pwsh
         run: |
-          $blood = Join-Path $env:GITHUB_WORKSPACE "tools\blood\blood.exe"
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          & $blood build main.blood -o .\dist\MinecraftBlood.exe
+          blood build main.blood -o .\dist\MinecraftBlood.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item .\dist\MinecraftBlood.exe | Select-Object Name,Length,LastWriteTime
 
       - name: Package release zip
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item .\dist\MinecraftBlood.exe .\out\MinecraftBlood.exe
           Copy-Item .\README.md .\out\README.md

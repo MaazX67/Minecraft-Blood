@@ -39,14 +39,22 @@ It is built in **Blood** (native language) with Horizon-style parity discipline:
 ## Quick start (Windows)
 
 ### Prerequisites
-- Blood compiler (`blood.exe`) — bundled in `tools/blood/` for this repo/CI
+- [Blood](https://blood-lang.org) compiler (`blood 0.0.28`)
 - For native `.exe` linking: **LLVM/Clang 16+** + **Visual Studio Build Tools (C++ workload) + Windows SDK**
+
+Install Blood (Windows, PowerShell):
+```powershell
+$installer = "$env:TEMP\blood-install.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1" -OutFile $installer
+pwsh -NoProfile -ExecutionPolicy Bypass -File $installer -Version 0.0.28
+# open a new terminal, then:
+blood --version
+```
 
 ### Check + test
 ```powershell
-$blood = ".\tools\blood\blood.exe"
-& $blood check
-& $blood test --engine vm
+blood check
+blood test --engine vm
 ```
 
 ### Build native EXE (when toolchain is installed)
@@ -57,9 +65,8 @@ $blood = ".\tools\blood\blood.exe"
 
 Manual build:
 ```powershell
-$blood = ".\tools\blood\blood.exe"
 New-Item -ItemType Directory -Force -Path .\dist | Out-Null
-& $blood build main.blood -o .\dist\MinecraftBlood.exe
+blood build main.blood -o .\dist\MinecraftBlood.exe
 ```
 
 ## Release build (GitHub Actions)
