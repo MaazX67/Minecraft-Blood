@@ -416,6 +416,13 @@ static void dx_setup_2d(void){
     ID3D10Device_VSSetShader(g_dev, g_vs_2d);
     ID3D10Device_PSSetShader(g_dev, g_ps_2d);
     ID3D10Device_OMSetDepthStencilState(g_dev, g_ds_off, 0);
+    /* always set ortho CB so 2D never inherits perspective */
+    CBCube cb; mat_ortho(cb.mvp,(float)g_gui_w,(float)g_gui_h); cb.tint[0]=1;cb.tint[1]=1;cb.tint[2]=1;cb.tint[3]=1;
+    void *cm=NULL;
+    if(SUCCEEDED(ID3D10Buffer_Map(g_cb_cube, D3D10_MAP_WRITE_DISCARD, 0, &cm))){ memcpy(cm,&cb,sizeof(cb)); ID3D10Buffer_Unmap(g_cb_cube); }
+    else { static int once=0; if(!once){ once=1; log_debug("cb_map_fail_2d"); } }
+    ID3D10Device_VSSetConstantBuffers(g_dev,0,1,&g_cb_cube);
+    ID3D10Device_PSSetConstantBuffers(g_dev,0,1,&g_cb_cube);
 }
 
 static void dx_begin_frame(void){
@@ -448,12 +455,14 @@ static void dx_flush_quads(void){
     mat_ortho(cb.mvp, (float)g_gui_w, (float)g_gui_h);
     cb.tint[0]=1;cb.tint[1]=1;cb.tint[2]=1;cb.tint[3]=1;
     void *cm=NULL;
-    if(SUCCEEDED(ID3D10Buffer_Map(g_cb_2d, D3D10_MAP_WRITE_DISCARD, 0, &cm))){
+    if(SUCCEEDED(ID3D10Buffer_Map(g_cb_cube, D3D10_MAP_WRITE_DISCARD, 0, &cm))){
         memcpy(cm, &cb, sizeof(cb));
-        ID3D10Buffer_Unmap(g_cb_2d);
+        ID3D10Buffer_Unmap(g_cb_cube);
+    } else {
+        static int once=0; if(!once){ once=1; log_debug("cb_map_fail_flush"); }
     }
-    ID3D10Device_VSSetConstantBuffers(g_dev, 0, 1, &g_cb_2d);
-    ID3D10Device_PSSetConstantBuffers(g_dev, 0, 1, &g_cb_2d);
+    ID3D10Device_VSSetConstantBuffers(g_dev, 0, 1, &g_cb_cube);
+    ID3D10Device_PSSetConstantBuffers(g_dev, 0, 1, &g_cb_cube);
     ID3D10Device_PSSetShaderResources(g_dev, 0, 1, &g_cur_tex->srv);
     ID3D10SamplerState *smp = g_cur_sampler_point ? g_sampler_point : g_sampler_linear;
     ID3D10Device_PSSetSamplers(g_dev, 0, 1, &smp);
