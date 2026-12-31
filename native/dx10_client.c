@@ -2462,6 +2462,12 @@ static void draw_screen(void){
     if(g_screen == SCR_TITLE){
         draw_panorama_bg(t);
         dx_setup_2d();
+        /* debug bounds */
+        draw_rect(0,0,(float)g_gui_w,2, 1,0,1,1);
+        draw_rect(0,(float)g_gui_h-2,(float)g_gui_w,2, 1,0,1,1);
+        draw_rect(0,0,2,(float)g_gui_h, 1,0,1,1);
+        draw_rect((float)g_gui_w-2,0,2,(float)g_gui_h, 1,0,1,1);
+        draw_rect(10,10,40,20, 0,1,0,1);
         /* logo */
         draw_blood_logo((float)g_gui_w/2.0f, 30.0f, t);
         /* splash */
@@ -2701,8 +2707,9 @@ static int mb_run_ui_impl(int smoke_only){
     log_debug("dx_init ok");
 
     load_assets();
+    update_gui_scale();
     ui_init();
-    { char dbg[256]; _snprintf(dbg,sizeof(dbg),"ui_init done btns=%d sliders=%d toggles=%d", g_btn_count, g_slider_count, g_toggle_count); log_debug(dbg); }
+    { char dbg[256]; _snprintf(dbg,sizeof(dbg),"ui_init done btns=%d sliders=%d toggles=%d gui=%dx%d scale=%d win=%dx%d", g_btn_count, g_slider_count, g_toggle_count, g_gui_w, g_gui_h, g_gui_scale, g_width, g_height); log_debug(dbg); }
 
     if(smoke_only){
         /* render a frame then exit */
