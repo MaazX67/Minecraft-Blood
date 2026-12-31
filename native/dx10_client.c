@@ -1307,6 +1307,8 @@ static void world_gen_flat(void){
     g_world_ready = 1;
 }
 
+static void load_tex_if_exists(Tex *t, const char *name);
+
 static void load_block_textures(void){
     /* try extracted jar textures */
     load_tex_if_exists(&g_tex_grass_top, "grass_block_top.png");
