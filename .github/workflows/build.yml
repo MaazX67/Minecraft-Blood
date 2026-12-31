@@ -1,0 +1,177 @@
+name: build
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-parity-and-build:
+    name: Linux parity + build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl unzip zip jq clang lld llvm build-essential pkg-config
+
+      - name: Install Blood 0.0.28
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | bash -s -- --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood --version
+
+      - name: Cache decompiler + Minecraft jar
+        uses: actions/cache@v4
+        with:
+          path: |
+            .local/tooling
+            .local/26.4.1/26.4.1.jar
+          key: mc-26.4.1-vineflower-1.10.1
+
+      - name: Fetch Minecraft 26.4.1 client jar (official Mojang manifest)
+        run: |
+          set -euo pipefail
+          mkdir -p .local/tooling .local/26.4.1 .local/build
+          JAR_PATH=".local/26.4.1/26.4.1.jar"
+          if [ ! -f "$JAR_PATH" ]; then
+            VERSION_URL="$(curl -fsSL https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.versions[] | select(.id=="26.4.1") | .url' | head -n 1)"
+            CLIENT_URL="$(curl -fsSL "$VERSION_URL" | jq -r '.downloads.client.url')"
+            CLIENT_SHA1="$(curl -fsSL "$VERSION_URL" | jq -r '.downloads.client.sha1')"
+            curl -fL -o "$JAR_PATH" "$CLIENT_URL"
+            echo "${CLIENT_SHA1}  ${JAR_PATH}" | sha1sum -c -
+          fi
+
+      - name: Install Vineflower
+        run: |
+          set -euo pipefail
+          if [ ! -f .local/tooling/vineflower.jar ]; then
+            curl -fL -o .local/tooling/vineflower.jar https://github.com/Vineflower/vineflower/releases/download/1.10.1/vineflower-1.10.1.jar
+          fi
+
+      - name: Decompile 26.4.1 (cached)
+        run: |
+          set -euo pipefail
+          mkdir -p .local/26.4.1/sources
+          if [ -z "$(ls -A .local/26.4.1/sources 2>/dev/null)" ]; then
+            java -Xms512m -Xmx4g -jar .local/tooling/vineflower.jar \
+              --thread-count="$(nproc)" -dgs=1 -hdc=0 -rbr=0 -asc=1 -udv=0 \
+              .local/26.4.1/26.4.1.jar .local/26.4.1/sources
+          else
+            echo "Decompiler output cached."
+          fi
+
+      - name: Blood check
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood check
+
+      - name: Blood tests (VM)
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood test --engine vm
+
+      - name: Differential parity harness
+        run: |
+          python3 tools/parity.py
+
+      - name: Build Linux binary
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          mkdir -p dist
+          blood build main.blood -o ./dist/MinecraftBlood-linux
+          ls -la ./dist/MinecraftBlood-linux
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinecraftBlood-linux-x64
+          path: dist/MinecraftBlood-linux
+
+  windows-build:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Join-Path $env:RUNNER_TEMP "install.ps1"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1" -OutFile $installer
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File $installer -Version 0.0.28 -NoPathUpdate -InstallRoot "$env:RUNNER_TEMP\blood"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bloodBin = Join-Path $env:RUNNER_TEMP "blood\bin"
+          echo $bloodBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$bloodBin;$env:Path"
+          & (Join-Path $bloodBin "blood.exe") --version
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Blood check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          blood check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Blood tests (VM)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          blood test --engine vm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          blood build main.blood -o .\dist\MinecraftBlood.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item .\dist\MinecraftBlood.exe | Select-Object Name,Length,LastWriteTime
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinecraftBlood-windows-x64
+          path: dist/MinecraftBlood.exe

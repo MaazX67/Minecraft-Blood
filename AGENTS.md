@@ -11,16 +11,28 @@ Build a 1:1 vanilla-parity clone of **Minecraft: Java Edition 26.4.1** in the **
 - Before writing Blood code, inspect the decompiled Java source for the target method in `.local/26.4.1/sources/`.
 - Keep commits clean: no build junk, no `.local/`, no jars/classes.
 
-## Local Environment (discovered 2026-12-31, Windows)
+## Local Environment (discovered 2026-12-31, Windows laptop)
 - OS: Windows 10 (10.0.19045.0), PowerShell available.
 - Blood compiler: `C:\Users\MY HOME\AppData\Local\Programs\Blood\bin\blood.exe` (`blood 0.0.28 #905363dd, store vintage #b6a0044a`)
 - Blood std/skill/docs: `C:\Users\MY HOME\AppData\Local\Programs\Blood\share\blood\` (`skill/SKILL.md`, `guide/*.md`, `std-store/`)
-- Java runtime/compiler: **NOT FOUND on PATH** (`java`/`javac` missing). Required for Phase 2 oracle/decompiler. Install portable JDK into `.local/tooling/jdk/` or system JDK.
-- Python 3: **NOT FOUND on PATH** (`python`/`py` missing). Required for `tools/parity.py`. Install portable Python into `.local/tooling/python/` or system Python.
+- Java runtime/compiler: **NOT FOUND on PATH** on laptop (`java`/`javac` missing).
+- Python 3: **NOT FOUND on PATH** on laptop (`python`/`py` missing).
 - Minecraft Java 26.4.1 jar (local reference): `C:\Users\MY HOME\AppData\Roaming\Migurinth\meta\versions\26.4.1\26.4.1.jar` (42,629,497 bytes)
 - Assets index: `C:\Users\MY HOME\AppData\Roaming\Migurinth\meta\assets\indexes\36.json`
 - No `.minecraft/versions/26.4.1/` directory found; Migurinth meta path is the reference.
-- Decompiler: none installed (Vineflower/CFR/fernflower not found). Download into `.local/tooling/`.
+- Decompiler: none installed on laptop.
+
+## Codespace / Linux (preferred for heavy work)
+When running inside GitHub Codespaces (Ubuntu 24.04), use these paths directly (do not search Windows paths):
+- Blood: `/usr/local/bin/blood` (or `blood` on PATH; installed by `.devcontainer/setup.sh`, v0.0.28)
+- Java: `java` / `javac` (OpenJDK 21, on PATH)
+- Python: `python3` (on PATH)
+- Vineflower: `.local/tooling/vineflower.jar`
+- Minecraft 26.4.1 client jar: `.local/26.4.1/26.4.1.jar` (downloaded by setup.sh from official Mojang manifest; never commit)
+- Decompiled sources: `.local/26.4.1/sources/` (generated locally by Vineflower; never commit)
+- Build outputs: `.local/build/`
+
+Heavy work (decompilation, native compilation, differential parity loops) runs in Codespaces/Linux to bypass Windows linker limits and use multi-core cloud CPU. Local Windows laptop is for editing/light checks only.
 
 ## Repo Layout
 - `src/` — Blood engine source (`jmath.blood`, `rng.blood`, `aabb.blood`, `physics.blood`, `world.blood`, etc.)
@@ -51,13 +63,23 @@ Build a 1:1 vanilla-parity clone of **Minecraft: Java Edition 26.4.1** in the **
 7. If outputs diverge beyond JVM precision, fix; do not mark verified.
 8. Mark `VERIFIED` in ledger with command/evidence note. Commit.
 
-## Build/Test Commands (Windows)
+## Build/Test Commands
+
+Linux/Codespace (preferred):
+```bash
+blood --version
+blood check
+blood test --engine vm
+blood build main.blood -o ./.local/build/MinecraftBlood-linux
+python3 tools/parity.py
+```
+
+Windows laptop (light checks only):
 ```powershell
 $blood = "C:\Users\MY HOME\AppData\Local\Programs\Blood\bin\blood.exe"
 & $blood --version
 & $blood check
-& $blood test
-& $blood build main.blood -o .\.local\build\MinecraftBlood.exe
+& $blood test --engine vm
 ```
 
 ## Known Blockers / Workarounds
