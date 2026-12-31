@@ -966,10 +966,25 @@ static void run_powershell_hidden(const char *script){
     DeleteFileA(sp);
 }
 
+static void log_debug(const char *msg){
+    char p[MAX_PATH*2];
+    char tmp[MAX_PATH*2]; GetTempPathA((DWORD)sizeof(tmp), tmp);
+    _snprintf(p,sizeof(p), "%smcblood_debug.log", tmp); p[sizeof(p)-1]=0;
+    FILE *f = fopen(p, "ab");
+    if(f){ fputs(msg, f); fputs("\n", f); fclose(f); }
+}
+
 static void extract_assets_from_jar(void){
     if(!g_jar_path[0] || !g_cache_dir[0]) return;
-    char marker[MAX_PATH*2]; join_path(marker,sizeof(marker), g_cache_dir, "panorama_0.png");
-    if(file_exists_a(marker)) { g_assets_ready = 1; return; }
+    char marker[MAX_PATH*2]; join_path(marker,sizeof(marker), g_cache_dir, "extract_v2.ok");
+    char pano0[MAX_PATH*2]; join_path(pano0,sizeof(pano0), g_cache_dir, "panorama_0.png");
+    /* Re-extract if no v2 marker OR panorama_0 is missing/tiny placeholder (1x1 jar stub). */
+    int need = 1;
+    if(file_exists_a(marker) && file_exists_a(pano0)){
+        FILE *pf = fopen(pano0, "rb");
+        if(pf){ fseek(pf,0,SEEK_END); long sz = ftell(pf); fclose(pf); if(sz > 1024) need = 0; }
+    }
+    if(!need) { g_assets_ready = 1; return; }
 
     char script[16384];
     _snprintf(script,sizeof(script),
@@ -1024,33 +1039,71 @@ static void extract_assets_from_jar(void){
         g_jar_path, g_cache_dir);
     run_powershell_hidden(script);
 
-    /* Try to extract click sound from assets objects (indexes/36.json -> objects/<2>/<hash>) */
+    /* Try to extract assets from asset objects (indexes/36.json -> objects/<2>/<hash>) */
     if(g_assets_dir[0]){
-        char script2[8192];
+        char script2[16384];
         _snprintf(script2,sizeof(script2),
             "$ErrorActionPreference='SilentlyContinue'\n"
             "$assets='%s'\n"
             "$out='%s'\n"
             "$idxPath = Join-Path $assets 'indexes/36.json'\n"
             "if(!(Test-Path $idxPath)){ $idxPath = Join-Path $assets 'indexes/17.json' }\n"
-            "if(Test-Path $idxPath){\n"
+            "if(!(Test-Path $idxPath)){ $idxPath = (Get-ChildItem (Join-Path $assets 'indexes') -Filter '*.json' -EA SilentlyContinue | Sort-Object Length -Desc | Select-Object -First 1).FullName }\n"
+            "function Copy-Obj([string]$key,[string]$destName,[switch]$onlyIfMissing,[switch]$onlyIfSmall){\n"
+            "  $dest = Join-Path $out $destName\n"
+            "  if($onlyIfMissing -and (Test-Path $dest)){ return }\n"
+            "  if($onlyIfSmall -and (Test-Path $dest)){ $sz=(Get-Item $dest).Length; if($sz -gt 2048){ return } }\n"
+            "  $o = $j.objects.$key; if(!$o){ return }\n"
+            "  $hash = [string]$o.hash; if(!$hash){ return }\n"
+            "  $h2 = $hash.Substring(0,2)\n"
+            "  $src = Join-Path $assets ('objects/' + $h2 + '/' + $hash)\n"
+            "  if(Test-Path $src){ Copy-Item $src $dest -Force }\n"
+            "}\n"
+            "if($idxPath -and (Test-Path $idxPath)){\n"
             "  $j = Get-Content $idxPath -Raw | ConvertFrom-Json\n"
-            "  $key = 'minecraft/sounds/ui/button/click.ogg'\n"
-            "  $o = $j.objects.$key\n"
-            "  if(!$o){ $o = $j.objects.'minecraft/sounds/random/click.ogg' }\n"
-            "  if($o){\n"
-            "    $hash = $o.hash\n"
-            "    $h2 = $hash.Substring(0,2)\n"
-            "    $src = Join-Path $assets ('objects/' + $h2 + '/' + $hash)\n"
-            "    if(Test-Path $src){ Copy-Item $src (Join-Path $out 'click.ogg') -Force }\n"
-            "  }\n"
+            "  # click sound\n"
+            "  Copy-Obj 'minecraft/sounds/ui/button/click.ogg' 'click.ogg'\n"
+            "  if(!(Test-Path (Join-Path $out 'click.ogg'))){ Copy-Obj 'minecraft/sounds/random/click.ogg' 'click.ogg' }\n"
+            "  # panoramas: jar may contain 1x1 placeholders in 26.4.1, prefer real asset objects\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_0.png' 'panorama_0.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_1.png' 'panorama_1.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_2.png' 'panorama_2.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_3.png' 'panorama_3.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_4.png' 'panorama_4.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_5.png' 'panorama_5.png' -onlyIfSmall\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/background/panorama_overlay.png' 'panorama_overlay.png' -onlyIfSmall\n"
+            "  # common GUI textures (fill missing)\n"
+            "  Copy-Obj 'minecraft/textures/gui/options_background.png' 'options_background.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/menu_background.png' 'menu_background.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/inworld_menu_background.png' 'inworld_menu_background.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/title/minecraft.png' 'minecraft.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/button.png' 'button.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/button_disabled.png' 'button_disabled.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/button_highlighted.png' 'button_highlighted.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/slider.png' 'slider.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/slider_handle.png' 'slider_handle.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/widget/slider_handle_highlighted.png' 'slider_handle_highlighted.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/icon/accessibility.png' 'accessibility.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/gui/sprites/icon/language.png' 'language.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/font/ascii.png' 'ascii.png' -onlyIfMissing\n"
+            "  # block textures\n"
+            "  Copy-Obj 'minecraft/textures/block/grass_block_top.png' 'grass_block_top.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/grass_block_side.png' 'grass_block_side.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/dirt.png' 'dirt.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/stone.png' 'stone.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/oak_planks.png' 'oak_planks.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/oak_log.png' 'oak_log.png' -onlyIfMissing\n"
+            "  Copy-Obj 'minecraft/textures/block/oak_log_top.png' 'oak_log_top.png' -onlyIfMissing\n"
             "}\n",
             g_assets_dir, g_cache_dir);
         run_powershell_hidden(script2);
     }
 
-    char marker2[MAX_PATH*2]; join_path(marker2,sizeof(marker2), g_cache_dir, "panorama_0.png");
-    g_assets_ready = file_exists_a(marker2);
+    /* mark extraction complete */
+    char marker2[MAX_PATH*2]; join_path(marker2,sizeof(marker2), g_cache_dir, "extract_v2.ok");
+    FILE *mf = fopen(marker2, "wb"); if(mf){ fputs("ok\n", mf); fclose(mf); }
+    char panochk[MAX_PATH*2]; join_path(panochk,sizeof(panochk), g_cache_dir, "panorama_0.png");
+    g_assets_ready = file_exists_a(panochk);
 }
 
 /* ---------- Sound ---------- */
@@ -2427,6 +2480,9 @@ static void draw_screen(void){
     }
 
     draw_modal();
+
+    /* debug canary */
+    draw_rect(4, (float)g_height - 24, 120, 14, 1.0f, 0.0f, 1.0f, 0.9f);
 }
 
 static int dx_init(HWND hwnd){
@@ -2501,20 +2557,32 @@ static void load_tex_if_exists(Tex *t, const char *name){
 
 static void load_assets(void){
     char p[MAX_PATH*2];
+    char dbg[256];
     /* font */
     join_path(p,sizeof(p), g_cache_dir, "ascii.png");
     if(file_exists_a(p)){
         wchar_t wp[MAX_PATH*2]; to_wide(p, wp, MAX_PATH*2);
         font_load(wp);
     }
+    _snprintf(dbg,sizeof(dbg),"font srv=%p glyph=%d", (void*)g_font.srv, g_font.glyph_w); log_debug(dbg);
     /* panorama */
     const char *pano_names[6] = {"panorama_0.png","panorama_1.png","panorama_2.png","panorama_3.png","panorama_4.png","panorama_5.png"};
     g_panorama_ok = 1;
     for(int i=0;i<6;i++){
         load_tex_if_exists(&g_tex_panorama[i], pano_names[i]);
         if(!g_tex_panorama[i].srv) g_panorama_ok = 0;
+        /* 26.4.1 jar may ship 1x1 placeholder panoramas; treat as invalid */
+        if(g_tex_panorama[i].srv && (g_tex_panorama[i].w <= 4 || g_tex_panorama[i].h <= 4)) {
+            _snprintf(dbg,sizeof(dbg),"panorama_%d too small (%dx%d), ignoring", i, g_tex_panorama[i].w, g_tex_panorama[i].h); log_debug(dbg);
+            g_panorama_ok = 0;
+        }
     }
     load_tex_if_exists(&g_tex_overlay, "panorama_overlay.png"); g_overlay_ok = (g_tex_overlay.srv!=NULL);
+    if(g_tex_overlay.srv && (g_tex_overlay.w <= 4 || g_tex_overlay.h <= 4)) {
+        /* tiny placeholder overlay - ignore so we don't wash screen */
+        _snprintf(dbg,sizeof(dbg),"overlay too small (%dx%d), ignoring", g_tex_overlay.w, g_tex_overlay.h); log_debug(dbg);
+        g_overlay_ok = 0;
+    }
     load_tex_if_exists(&g_tex_logo, "minecraft.png"); g_logo_ok = (g_tex_logo.srv!=NULL);
     load_tex_if_exists(&g_tex_edition, "edition.png"); g_edition_ok = (g_tex_edition.srv!=NULL);
     load_tex_if_exists(&g_tex_btn, "button.png");
@@ -2527,6 +2595,7 @@ static void load_assets(void){
     g_slider_tex_ok = (g_tex_slider_handle.srv!=NULL);
     load_tex_if_exists(&g_tex_options_bg, "options_background.png"); g_options_bg_ok = (g_tex_options_bg.srv!=NULL);
     load_tex_if_exists(&g_tex_menu_bg, "menu_background.png"); g_menu_bg_ok = (g_tex_menu_bg.srv!=NULL);
+    _snprintf(dbg,sizeof(dbg),"assets: pano_ok=%d overlay_ok=%d logo_ok=%d btn_ok=%d menu_bg_ok=%d", g_panorama_ok,g_overlay_ok,g_logo_ok,g_btn_tex_ok,g_menu_bg_ok); log_debug(dbg);
 }
 
 static void ui_init(void){
@@ -2537,9 +2606,13 @@ static void ui_init(void){
 
 /* ----------- Exported run loop ----------- */
 static int mb_run_ui_impl(int smoke_only){
+    log_debug("=== MCBlood start ===");
     find_jar_and_assets();
+    { char dbg[512]; _snprintf(dbg,sizeof(dbg),"jar=%s assets=%s", g_jar_path, g_assets_dir); log_debug(dbg); }
     ensure_cache_dir();
+    log_debug("cache ready");
     extract_assets_from_jar();
+    log_debug("extract done");
     sound_init();
 
     /* Create window */
@@ -2573,9 +2646,11 @@ static int mb_run_ui_impl(int smoke_only){
         CoUninitialize();
         return 1;
     }
+    log_debug("dx_init ok");
 
     load_assets();
     ui_init();
+    { char dbg[256]; _snprintf(dbg,sizeof(dbg),"ui_init done btns=%d sliders=%d toggles=%d", g_btn_count, g_slider_count, g_toggle_count); log_debug(dbg); }
 
     if(smoke_only){
         /* render a frame then exit */
@@ -2697,6 +2772,8 @@ static int mb_run_ui_impl(int smoke_only){
         draw_screen();
         dx_flush_quads();
         IDXGISwapChain_Present(g_swap, 1, 0);
+        static int first_frame_logged = 0;
+        if(!first_frame_logged){ log_debug("first frame presented"); first_frame_logged=1; }
 
         mb_sleep_ms_impl(1);
     }
