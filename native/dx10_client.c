@@ -57,8 +57,30 @@ static HWND g_hwnd = NULL;
 static int g_should_close = 0;
 static int g_width = WND_W_DEF;
 static int g_height = WND_H_DEF;
+static int g_gui_scale = 2;
+static int g_gui_w = WND_W_DEF / 2;
+static int g_gui_h = WND_H_DEF / 2;
+
+static int calc_gui_scale(int w, int h) {
+    /* MC-like auto GUI scale: largest integer scale where virtual UI >= 320x240 */
+    int s = 1;
+    while ((s + 1) * 320 <= w && (s + 1) * 240 <= h) s++;
+    if (s < 1) s = 1;
+    if (s > 4) s = 4;
+    return s;
+}
+static void update_gui_scale(void) {
+    g_gui_scale = calc_gui_scale(g_width, g_height);
+    if (g_gui_scale < 1) g_gui_scale = 1;
+    g_gui_w = g_width / g_gui_scale;
+    g_gui_h = g_height / g_gui_scale;
+    if (g_gui_w < 320) g_gui_w = 320;
+    if (g_gui_h < 240) g_gui_h = 240;
+}
 static int g_mouse_x = 0;
 static int g_mouse_y = 0;
+static int gui_mouse_x(void) { return g_mouse_x / (g_gui_scale > 0 ? g_gui_scale : 1); }
+static int gui_mouse_y(void) { return g_mouse_y / (g_gui_scale > 0 ? g_gui_scale : 1); }
 static int g_mouse_down = 0;
 static int g_mouse_clicked = 0;
 static int g_keys[256];
@@ -89,6 +111,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         g_width = (int)(LOWORD(lp)); g_height = (int)(HIWORD(lp));
         if (g_width < 1) g_width = 1; if (g_height < 1) g_height = 1;
+        update_gui_scale();
+        if (g_swap) dx_resize(g_width, g_height);
         return 0;
     case WM_MOUSEMOVE: {
         int nx = (int)(short)LOWORD(lp);
@@ -205,6 +229,7 @@ static int dx_resize(int w, int h){
     if(!g_swap) return 0;
     if(w<1) w=1; if(h<1) h=1;
     g_width=w; g_height=h;
+    update_gui_scale();
     dx_release_rtv();
     HRESULT hr = IDXGISwapChain_ResizeBuffers(g_swap, 1, (UINT)w, (UINT)h, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
     if(FAILED(hr)) return 0;
@@ -417,7 +442,7 @@ static void dx_flush_quads(void){
     ID3D10Device_IASetVertexBuffers(g_dev, 0, 1, &g_vb_2d, &stride, &offset);
 
     CBCube cb;
-    mat_ortho(cb.mvp, (float)g_width, (float)g_height);
+    mat_ortho(cb.mvp, (float)g_gui_w, (float)g_gui_h);
     cb.tint[0]=1;cb.tint[1]=1;cb.tint[2]=1;cb.tint[3]=1;
     void *cm=NULL;
     if(SUCCEEDED(ID3D10Buffer_Map(g_cb_2d, D3D10_MAP_WRITE_DISCARD, 0, &cm))){
@@ -870,7 +895,7 @@ static const char* toggle_value_str(UiToggle *t){
 
 static void draw_mc_toggle(UiToggle *t){
     UiBtn fake; memset(&fake,0,sizeof(fake));
-    fake.x=t->x; fake.y=t->y; fake.w=t->w; fake.h=t->h; fake.enabled=1; fake.hovered=point_in((float)g_mouse_x,(float)g_mouse_y,t->x,t->y,t->w,t->h);
+    fake.x=t->x; fake.y=t->y; fake.w=t->w; fake.h=t->h; fake.enabled=1; fake.hovered=point_in((float)gui_mouse_x(),(float)gui_mouse_y(),t->x,t->y,t->w,t->h);
     strncpy(fake.label, "", sizeof(fake.label));
     draw_mc_button(&fake);
     char buf[160];
@@ -1228,7 +1253,34 @@ static void drips_update_draw(float dt, float baseX, float baseY, float titleW){
 }
 
 static void draw_blood_logo(float cx, float y, float t){
-    /* Big crimson "MINECRAFT" */
+    if(g_logo_ok && g_tex_logo.srv){
+        /* Real MC logo texture, tinted crimson for Blood Edition */
+        float lw = 274.0f;
+        float lh = lw * ((float)g_tex_logo.h / (float)g_tex_logo.w);
+        if(lh < 20.0f) lh = 44.0f;
+        if(lh > 90.0f) lh = 60.0f;
+        float lx = cx - lw * 0.5f;
+        /* shadow */
+        draw_tex(&g_tex_logo, lx+2.0f, y+2.0f, lw, lh, 0,0,1,1, 0.20f,0.0f,0.0f,1.0f, 1);
+        /* main crimson tint */
+        draw_tex(&g_tex_logo, lx, y, lw, lh, 0,0,1,1, 0.86f,0.12f,0.12f,1.0f, 1);
+        /* subtle highlight */
+        draw_tex(&g_tex_logo, lx, y-1.0f, lw, lh, 0,0,1,1, 1.0f,0.30f,0.30f,0.18f, 1);
+
+        /* BLOOD EDITION subtitle */
+        const char *sub = "BLOOD EDITION";
+        float ss = 1.5f;
+        int sw = font_text_width(sub, ss);
+        float sx = cx - sw*0.5f;
+        float sy = y + lh + 2.0f;
+        draw_text(sub, sx+1, sy+1, ss, 0.1f,0.0f,0.0f,1,0);
+        draw_text(sub, sx, sy, ss, 0.95f,0.15f,0.12f,1,0);
+
+        /* drips from logo */
+        drips_update_draw(0.016f, lx + 10.0f, y, lw - 20.0f);
+        return;
+    }
+    /* Fallback: text logo */
     const char *title = "MINECRAFT";
     float scale = 4.0f;
     int tw = font_text_width(title, scale);
@@ -1603,15 +1655,15 @@ static void game_render_3d(void){
 
 static void game_render_hud(void){
     /* crosshair */
-    float cx=g_width*0.5f, cy=g_height*0.5f;
+    float cx=g_gui_w*0.5f, cy=g_gui_h*0.5f;
     draw_rect(cx-8,cy-1,16,2, 1,1,1,0.9f);
     draw_rect(cx-1,cy-8,2,16, 1,1,1,0.9f);
 
     /* hotbar */
     int slotW=40, slotH=40;
     int totalW=9*slotW;
-    int x0=(g_width-totalW)/2;
-    int y0=g_height-50;
+    int x0=(g_gui_w-totalW)/2;
+    int y0=g_gui_h-50;
     for(int i=0;i<9;i++){
         int sx=x0+i*slotW;
         int sel = (i==g_hotbar_sel);
@@ -1642,7 +1694,7 @@ static void game_render_hud(void){
     }
 
     /* selected item name */
-    draw_text_centered(g_hotbar[g_hotbar_sel].name, g_width*0.5f, (float)(y0-14), 1.0f, 1,1,1,1,1);
+    draw_text_centered(g_hotbar[g_hotbar_sel].name, g_gui_w*0.5f, (float)(y0-14), 1.0f, 1,1,1,1,1);
 
     /* health hearts */
     int hx = x0;
@@ -1675,14 +1727,14 @@ static void game_render_hud(void){
 
 static void game_render_inventory(void){
     /* dim background */
-    draw_rect(0,0,(float)g_width,(float)g_height,0,0,0,0.55f);
+    draw_rect(0,0,(float)g_gui_w,(float)g_gui_h,0,0,0,0.55f);
     int panelW = 360; int panelH = 220;
-    int px0 = (g_width-panelW)/2;
-    int py0 = (g_height-panelH)/2;
+    int px0 = (g_gui_w-panelW)/2;
+    int py0 = (g_gui_h-panelH)/2;
     draw_rect((float)px0,(float)py0,(float)panelW,(float)panelH, 0.35f,0.35f,0.35f,0.96f);
     draw_rect((float)px0,(float)py0,(float)panelW,2,0.8f,0.8f,0.8f,1);
     draw_rect((float)px0,(float)(py0+panelH-2),(float)panelW,2,0.2f,0.2f,0.2f,1);
-    draw_text_centered("Inventory", g_width*0.5f, (float)py0+10, 1.0f, 1,1,1,1,1);
+    draw_text_centered("Inventory", g_gui_w*0.5f, (float)py0+10, 1.0f, 1,1,1,1,1);
 
     /* simple 9x3 grid */
     int slot=36;
@@ -1704,7 +1756,7 @@ static void game_render_inventory(void){
             }
         }
     }
-    draw_text_centered("E to close | 1-9 select hotbar | LMB attack/break | RMB place", g_width*0.5f, (float)(py0+panelH-24), 1.0f, 0.8f,0.8f,0.8f,1,1);
+    draw_text_centered("E to close | 1-9 select hotbar | LMB attack/break | RMB place", g_gui_w*0.5f, (float)(py0+panelH-24), 1.0f, 0.8f,0.8f,0.8f,1,1);
 }
 
 static void game_tick(float dt){
@@ -1860,14 +1912,14 @@ static void game_place_block(void){
 
 static void layout_pause(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     ui_add_btn((float)(w/2 - 100), (float)(h/2 - 48), 200, 20, "Back to Game", 1);
     ui_add_btn((float)(w/2 - 100), (float)(h/2 - 24), 200, 20, "Options...", 1);
     ui_add_btn((float)(w/2 - 100), (float)(h/2 + 0), 200, 20, "Quit to Title", 1);
 }
 static void layout_title(void){
     ui_clear();
-    int w = g_width, h = g_height;
+    int w = g_gui_w, h = g_gui_h;
     int topPos = h/4 + 48;
     /* Singleplayer */
     ui_add_btn((float)(w/2 - 100), (float)topPos, 200, 20, "Singleplayer", 1);
@@ -1895,7 +1947,7 @@ static void layout_title(void){
 
 static void layout_singleplayer(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     /* title */
     /* world list area placeholder */
     /* buttons bottom: Select World, Create New World, Edit, Delete, Re-Create, Back */
@@ -1911,7 +1963,7 @@ static void layout_singleplayer(void){
 
 static void layout_create_world(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int cx = w/2 - 100;
     int y = h/4 - 16;
     ui_add_input((float)cx, (float)(y+12), 200, 20, "World Name", g_world_name, 120);
@@ -1928,7 +1980,7 @@ static void layout_create_world(void){
 
 static void layout_multiplayer(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int y = h - 52;
     ui_add_btn((float)(w/2 - 154), (float)y, 150, 20, "Join Server", 0);
     ui_add_btn((float)(w/2 + 4),   (float)y, 150, 20, "Direct Connection", 1);
@@ -1941,7 +1993,7 @@ static void layout_multiplayer(void){
 
 static void layout_add_server(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int cx = w/2 - 100;
     ui_add_input((float)cx, (float)(h/2 - 40), 200, 20, "Server Name", g_server_name, 120);
     ui_add_input((float)cx, (float)(h/2 + 10), 200, 20, "Server Address", g_server_addr, 120);
@@ -1950,7 +2002,7 @@ static void layout_add_server(void){
 }
 static void layout_direct_connect(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int cx = w/2 - 100;
     ui_add_input((float)cx, (float)(h/2 - 10), 200, 20, "Server Address", g_server_addr, 120);
     ui_add_btn((float)(w/2 - 100), (float)(h/2 + 30), 98, 20, "Join Server", 1);
@@ -1959,7 +2011,7 @@ static void layout_direct_connect(void){
 
 static void layout_options(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int left = w/2 - 155;
     int right = w/2 + 5;
     int y = h/6 - 12;
@@ -1987,7 +2039,7 @@ static void layout_options(void){
 
 static void layout_sound_options(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int left = w/2 - 155;
     int right = w/2 + 5;
     int y = h/6;
@@ -2002,7 +2054,7 @@ static void layout_sound_options(void){
 
 static void layout_video_settings(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int left = w/2 - 155;
     int right = w/2 + 5;
     int y = h/6;
@@ -2021,7 +2073,7 @@ static const int g_keybind_count = 10;
 
 static void layout_controls(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int y = h/6 - 12;
     ui_add_slider((float)(w/2 - 155), (float)y, 310, 20, "Mouse Sensitivity", 0, 200, g_opt_sensitivity, "pct");
     y += 36;
@@ -2049,7 +2101,7 @@ static void layout_controls(void){
 
 static void layout_language(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     draw_text_centered("Language", (float)w/2, (float)(h/6 - 12), 1.0f, 1,1,1,1, 1);
     ui_add_btn((float)(w/2 - 100), (float)(h/2 - 10), 200, 20, "English (US) [Selected]", 1);
     ui_add_btn((float)(w/2 - 100), (float)(h - 38), 200, 20, "Done", 1);
@@ -2057,7 +2109,7 @@ static void layout_language(void){
 
 static void layout_accessibility(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int y=h/6;
     ui_add_toggle((float)(w/2 - 155),(float)y,150,20,"Narrator",2,"OFF","ON","","",0);
     ui_add_toggle((float)(w/2 + 5),(float)y,150,20,"Show Subtitles",2,"OFF","ON","","",0); y+=24;
@@ -2069,7 +2121,7 @@ static void layout_accessibility(void){
 
 static void layout_skin(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     int y=h/6;
     ui_add_toggle((float)(w/2 - 155),(float)y,150,20,"Cape",2,"OFF","ON","","",1);
     ui_add_toggle((float)(w/2 + 5),(float)y,150,20,"Jacket",2,"OFF","ON","","",1); y+=24;
@@ -2083,7 +2135,7 @@ static void layout_skin(void){
 
 static void layout_credits(void){
     ui_clear();
-    int w=g_width,h=g_height;
+    int w=g_gui_w,h=g_gui_h;
     ui_add_btn((float)(w/2 - 100), (float)(h - 38), 200, 20, "Done", 1);
 }
 
@@ -2202,7 +2254,7 @@ static void on_button_click(const char *label){
 
 static void ui_update(void){
     ui_build_screen(); /* rebuild for responsive layout */
-    float mx=(float)g_mouse_x, my=(float)g_mouse_y;
+    float mx=(float)gui_mouse_x(), my=(float)gui_mouse_y();
     /* update hover */
     for(int i=0;i<g_btn_count;i++) g_btns[i].hovered = point_in(mx,my,g_btns[i].x,g_btns[i].y,g_btns[i].w,g_btns[i].h);
     for(int i=0;i<g_slider_count;i++) g_sliders[i].hovered = point_in(mx,my,g_sliders[i].x,g_sliders[i].y,g_sliders[i].w,g_sliders[i].h);
@@ -2342,22 +2394,22 @@ static void draw_tiled(Tex *t, float x, float y, float w, float h, float tileW, 
 static void draw_dirt_bg(void){
     if(g_options_bg_ok && g_tex_options_bg.srv){
         /* MC options background is dirt tiled with darkening */
-        draw_tiled(&g_tex_options_bg, 0,0,(float)g_width,(float)g_height, 32,32, 1.0f);
+        draw_tiled(&g_tex_options_bg, 0,0,(float)g_gui_w,(float)g_gui_h, 32,32, 1.0f);
         /* darken */
-        draw_rect(0,0,(float)g_width,(float)g_height, 0,0,0,0.5f);
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0,0,0,0.5f);
     } else if(g_menu_bg_ok && g_tex_menu_bg.srv){
-        draw_tiled(&g_tex_menu_bg, 0,0,(float)g_width,(float)g_height, 32,32, 1.0f);
-        draw_rect(0,0,(float)g_width,(float)g_height, 0,0,0,0.5f);
+        draw_tiled(&g_tex_menu_bg, 0,0,(float)g_gui_w,(float)g_gui_h, 32,32, 1.0f);
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0,0,0,0.5f);
     } else {
         /* fallback dirt-ish */
-        draw_rect(0,0,(float)g_width,(float)g_height, 0.12f,0.08f,0.06f,1.0f);
-        for(int y=0;y<g_height;y+=16){
-            for(int x=0;x<g_width;x+=16){
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0.12f,0.08f,0.06f,1.0f);
+        for(int y=0;y<g_gui_h;y+=16){
+            for(int x=0;x<g_gui_w;x+=16){
                 float v = ((x*37+y*13)%20)/200.0f;
                 draw_rect((float)x,(float)y,16,16, 0.1f+v,0.07f+v,0.05f+v,1);
             }
         }
-        draw_rect(0,0,(float)g_width,(float)g_height, 0,0,0,0.45f);
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0,0,0,0.45f);
     }
 }
 
@@ -2369,10 +2421,12 @@ static void draw_panorama_bg(float t){
         /* bob is subtle pitch oscillation */
         float bob = sinf(t * 0.05f) * 5.0f;
         draw_panorama(g_tex_panorama, g_panorama_spin, bob);
+        /* restore 2D state after 3D panorama */
+        dx_setup_2d();
     } else {
         /* fallback gradient */
-        draw_rect(0,0,(float)g_width,(float)g_height*0.6f, 0.35f,0.55f,0.95f,1);
-        draw_rect(0,(float)g_height*0.6f,(float)g_width,(float)g_height*0.4f, 0.2f,0.3f,0.2f,1);
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h*0.6f, 0.35f,0.55f,0.95f,1);
+        draw_rect(0,(float)g_gui_h*0.6f,(float)g_gui_w,(float)g_gui_h*0.4f, 0.2f,0.3f,0.2f,1);
     }
     /* overlay tiled 16x128 like MC (stretched to screen) */
     if(g_overlay_ok && g_tex_overlay.srv){
@@ -2382,36 +2436,37 @@ static void draw_panorama_bg(float t){
         /* MC does: graphics.blit(TEXTURED, PANORAMA_OVERLAY, 0,0, 0.0F,0.0F, width, height, 16, 128, 16, 128); */
         /* In MC blit params: (texture, x,y,uOffset,vOffset,drawW,drawH,texW,texH,atlasW,atlasH) - draws tiled/scaled */
         /* Approximate: tile 16x128 across the screen */
-        draw_tiled(&g_tex_overlay, 0,0,(float)g_width,(float)g_height, 16, 128, 0.65f);
+        draw_tiled(&g_tex_overlay, 0,0,(float)g_gui_w,(float)g_gui_h, 16, 128, 0.65f);
     } else {
-        draw_rect(0,0,(float)g_width,(float)g_height, 0,0,0,0.25f);
+        draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0,0,0,0.25f);
     }
 }
 
 static void draw_modal(void){
     if(!g_modal_open) return;
-    draw_rect(0,0,(float)g_width,(float)g_height, 0,0,0,0.55f);
+    draw_rect(0,0,(float)g_gui_w,(float)g_gui_h, 0,0,0,0.55f);
     int bw = 420, bh = 90;
-    int bx = (g_width - bw)/2;
-    int by = (g_height - bh)/2;
+    int bx = (g_gui_w - bw)/2;
+    int by = (g_gui_h - bh)/2;
     draw_rect((float)bx,(float)by,(float)bw,(float)bh, 0.12f,0.12f,0.12f,0.95f);
     draw_rect((float)bx,(float)by,(float)bw,1,0.8f,0.2f,0.2f,1);
     draw_rect((float)bx,(float)by+bh-1,(float)bw,1,0.8f,0.2f,0.2f,1);
     draw_rect((float)bx,(float)by,1,(float)bh,0.8f,0.2f,0.2f,1);
     draw_rect((float)bx+bw-1,(float)by,1,(float)bh,0.8f,0.2f,0.2f,1);
     /* wrap-ish: draw text centered */
-    draw_text_centered(g_modal, (float)g_width/2, (float)by + 28, 1.0f, 1,1,1,1, 1);
-    draw_text_centered("Click or press ESC to close", (float)g_width/2, (float)by + 56, 1.0f, 0.7f,0.7f,0.7f,1, 1);
+    draw_text_centered(g_modal, (float)g_gui_w/2, (float)by + 28, 1.0f, 1,1,1,1, 1);
+    draw_text_centered("Click or press ESC to close", (float)g_gui_w/2, (float)by + 56, 1.0f, 0.7f,0.7f,0.7f,1, 1);
 }
 
 static void draw_screen(void){
     float t = g_time_s;
     if(g_screen == SCR_TITLE){
         draw_panorama_bg(t);
+        dx_setup_2d();
         /* logo */
-        draw_blood_logo((float)g_width/2.0f, 30.0f, t);
+        draw_blood_logo((float)g_gui_w/2.0f, 30.0f, t);
         /* splash */
-        draw_splash((float)g_width/2.0f, 78.0f, t);
+        draw_splash((float)g_gui_w/2.0f, 78.0f, t);
     } else {
         draw_dirt_bg();
         /* screen title */
@@ -2433,35 +2488,35 @@ static void draw_screen(void){
             default: title=""; break;
         }
         if(g_screen == SCR_CREATE_WORLD)
-            draw_text_centered(title, (float)g_width/2, 20, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 20, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_SINGLEPLAYER)
-            draw_text_centered(title, (float)g_width/2, 20, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 20, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_MULTIPLAYER)
-            draw_text_centered(title, (float)g_width/2, 20, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 20, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_OPTIONS)
-            draw_text_centered(title, (float)g_width/2, 15, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 15, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_SOUND_OPTIONS || g_screen==SCR_VIDEO_SETTINGS || g_screen==SCR_CONTROLS || g_screen==SCR_ACCESSIBILITY || g_screen==SCR_SKIN || g_screen==SCR_LANGUAGE)
-            draw_text_centered(title, (float)g_width/2, 15, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 15, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_ADD_SERVER || g_screen == SCR_DIRECT_CONNECT)
-            draw_text_centered(title, (float)g_width/2, 20, 1.0f, 1,1,1,1, 1);
+            draw_text_centered(title, (float)g_gui_w/2, 20, 1.0f, 1,1,1,1, 1);
         else if(g_screen == SCR_CREDITS) {
-            draw_text_centered("Minecraft: Blood Edition", (float)g_width/2, 40, 2.0f, 0.8f,0.1f,0.1f,1, 1);
-            draw_text_centered("A clean-room 26.4.1-feel build by Maazstudio", (float)g_width/2, 80, 1.0f, 1,1,1,1, 1);
-            draw_text_centered("Built in Blood 0.0.28", (float)g_width/2, 100, 1.0f, 0.8f,0.8f,0.8f,1, 1);
-            draw_text_centered("No Mojang code or assets committed.", (float)g_width/2, 120, 1.0f, 0.8f,0.8f,0.8f,1, 1);
-            draw_text_centered("Runtime assets loaded from your local 26.4.1 jar.", (float)g_width/2, 140, 1.0f, 0.8f,0.8f,0.8f,1, 1);
-            draw_text_centered("Minecraft is a trademark of Mojang Studios.", (float)g_width/2, 170, 1.0f, 0.6f,0.6f,0.6f,1, 1);
+            draw_text_centered("Minecraft: Blood Edition", (float)g_gui_w/2, 40, 2.0f, 0.8f,0.1f,0.1f,1, 1);
+            draw_text_centered("A clean-room 26.4.1-feel build by Maazstudio", (float)g_gui_w/2, 80, 1.0f, 1,1,1,1, 1);
+            draw_text_centered("Built in Blood 0.0.28", (float)g_gui_w/2, 100, 1.0f, 0.8f,0.8f,0.8f,1, 1);
+            draw_text_centered("No Mojang code or assets committed.", (float)g_gui_w/2, 120, 1.0f, 0.8f,0.8f,0.8f,1, 1);
+            draw_text_centered("Runtime assets loaded from your local 26.4.1 jar.", (float)g_gui_w/2, 140, 1.0f, 0.8f,0.8f,0.8f,1, 1);
+            draw_text_centered("Minecraft is a trademark of Mojang Studios.", (float)g_gui_w/2, 170, 1.0f, 0.6f,0.6f,0.6f,1, 1);
         }
 
         /* screen-specific decorations */
         if(g_screen==SCR_SINGLEPLAYER){
             /* empty world list panel */
-            draw_rect((float)g_width/2 - 160, 40, 320, (float)g_height - 110, 0,0,0,0.35f);
-            draw_text_centered("No worlds yet (worldgen milestone coming next)", (float)g_width/2, (float)g_height/2 - 20, 1.0f, 0.7f,0.7f,0.7f,1, 1);
+            draw_rect((float)g_gui_w/2 - 160, 40, 320, (float)g_gui_h - 110, 0,0,0,0.35f);
+            draw_text_centered("No worlds yet (worldgen milestone coming next)", (float)g_gui_w/2, (float)g_gui_h/2 - 20, 1.0f, 0.7f,0.7f,0.7f,1, 1);
         }
         if(g_screen==SCR_MULTIPLAYER){
-            draw_rect((float)g_width/2 - 160, 40, 320, (float)g_height - 110, 0,0,0,0.35f);
-            draw_text_centered("Scanning for games on your local network...", (float)g_width/2, (float)g_height/2 - 20, 1.0f, 0.7f,0.7f,0.7f,1, 1);
+            draw_rect((float)g_gui_w/2 - 160, 40, 320, (float)g_gui_h - 110, 0,0,0,0.35f);
+            draw_text_centered("Scanning for games on your local network...", (float)g_gui_w/2, (float)g_gui_h/2 - 20, 1.0f, 0.7f,0.7f,0.7f,1, 1);
         }
     }
 
@@ -2473,16 +2528,13 @@ static void draw_screen(void){
 
     /* footer on title */
     if(g_screen==SCR_TITLE){
-        draw_text("Minecraft 26.4.1 (MCBlood / Blood 0.0.28)", 2, (float)g_height - 10, 1.0f, 1,1,1,1, 1);
+        draw_text("Minecraft 26.4.1 (MCBlood / Blood 0.0.28)", 2, (float)g_gui_h - 10, 1.0f, 1,1,1,1, 1);
         const char *right = "Maazstudio - Clean-Room Build";
         int rw = font_text_width(right, 1.0f);
-        draw_text(right, (float)g_width - rw - 2, (float)g_height - 10, 1.0f, 1,1,1,1, 1);
+        draw_text(right, (float)g_gui_w - rw - 2, (float)g_gui_h - 10, 1.0f, 1,1,1,1, 1);
     }
 
     draw_modal();
-
-    /* debug canary */
-    draw_rect(4, (float)g_height - 24, 120, 14, 1.0f, 0.0f, 1.0f, 0.9f);
 }
 
 static int dx_init(HWND hwnd){
@@ -2635,6 +2687,7 @@ static int mb_run_ui_impl(int smoke_only){
     if(!g_hwnd) return 1;
     ShowWindow(g_hwnd, SW_SHOW);
     UpdateWindow(g_hwnd);
+    update_gui_scale();
 
     /* COM init for WIC */
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -2753,8 +2806,8 @@ static int mb_run_ui_impl(int smoke_only){
             /* draw paused world behind */
             game_render_3d();
             dx_setup_2d();
-            draw_rect(0,0,(float)g_width,(float)g_height,0,0,0,0.45f);
-            draw_text_centered("Game Menu", (float)g_width/2, (float)g_height/2 - 80, 2.0f, 1,1,1,1,1);
+            draw_rect(0,0,(float)g_gui_w,(float)g_gui_h,0,0,0,0.45f);
+            draw_text_centered("Game Menu", (float)g_gui_w/2, (float)g_gui_h/2 - 80, 2.0f, 1,1,1,1,1);
             for(int i=0;i<g_btn_count;i++) draw_mc_button(&g_btns[i]);
             for(int i=0;i<g_slider_count;i++) draw_mc_slider(&g_sliders[i]);
             for(int i=0;i<g_toggle_count;i++) draw_mc_toggle(&g_toggles[i]);
