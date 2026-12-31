@@ -15,6 +15,9 @@ concurrency:
   group: "pages-${{ github.ref }}"
   cancel-in-progress: true
 
+env:
+  BLOOD_CPU: generic
+
 jobs:
   linux-parity-and-build:
     name: Linux parity + build
