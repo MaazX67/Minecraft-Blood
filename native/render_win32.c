@@ -9,6 +9,11 @@
 #include <windows.h>
 #include <string.h>
 
+#ifdef _MSC_VER
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#endif
+
 static HWND g_hwnd = NULL;
 static int g_should_close = 0;
 static int g_width = 854;
