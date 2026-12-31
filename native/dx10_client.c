@@ -112,7 +112,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_width = (int)(LOWORD(lp)); g_height = (int)(HIWORD(lp));
         if (g_width < 1) g_width = 1; if (g_height < 1) g_height = 1;
         update_gui_scale();
-        if (g_swap) dx_resize(g_width, g_height);
         return 0;
     case WM_MOUSEMOVE: {
         int nx = (int)(short)LOWORD(lp);
@@ -2616,7 +2615,7 @@ static void load_assets(void){
         wchar_t wp[MAX_PATH*2]; to_wide(p, wp, MAX_PATH*2);
         font_load(wp);
     }
-    _snprintf(dbg,sizeof(dbg),"font srv=%p glyph=%d", (void*)g_font.srv, g_font.glyph_w); log_debug(dbg);
+    _snprintf(dbg,sizeof(dbg),"font srv=%p size=%dx%d ready=%d", (void*)g_font.srv, g_font.w, g_font.h, g_font_ready); log_debug(dbg);
     /* panorama */
     const char *pano_names[6] = {"panorama_0.png","panorama_1.png","panorama_2.png","panorama_3.png","panorama_4.png","panorama_5.png"};
     g_panorama_ok = 1;
