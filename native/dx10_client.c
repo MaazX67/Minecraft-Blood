@@ -62,20 +62,16 @@ static int g_gui_w = WND_W_DEF / 2;
 static int g_gui_h = WND_H_DEF / 2;
 
 static int calc_gui_scale(int w, int h) {
-    /* MC-like auto GUI scale: largest integer scale where virtual UI >= 320x240 */
-    int s = 1;
-    while ((s + 1) * 320 <= w && (s + 1) * 240 <= h) s++;
-    if (s < 1) s = 1;
-    if (s > 4) s = 4;
-    return s;
+    (void)w; (void)h;
+    return 1;
 }
 static void update_gui_scale(void) {
-    g_gui_scale = calc_gui_scale(g_width, g_height);
-    if (g_gui_scale < 1) g_gui_scale = 1;
-    g_gui_w = g_width / g_gui_scale;
-    g_gui_h = g_height / g_gui_scale;
-    if (g_gui_w < 320) g_gui_w = 320;
-    if (g_gui_h < 240) g_gui_h = 240;
+    /* 1:1 window coords for now - stable and visible */
+    g_gui_scale = 1;
+    g_gui_w = g_width;
+    g_gui_h = g_height;
+    if (g_gui_w < 1) g_gui_w = 1;
+    if (g_gui_h < 1) g_gui_h = 1;
 }
 static int g_mouse_x = 0;
 static int g_mouse_y = 0;
@@ -2462,16 +2458,10 @@ static void draw_screen(void){
     if(g_screen == SCR_TITLE){
         draw_panorama_bg(t);
         dx_setup_2d();
-        /* debug bounds */
-        draw_rect(0,0,(float)g_gui_w,2, 1,0,1,1);
-        draw_rect(0,(float)g_gui_h-2,(float)g_gui_w,2, 1,0,1,1);
-        draw_rect(0,0,2,(float)g_gui_h, 1,0,1,1);
-        draw_rect((float)g_gui_w-2,0,2,(float)g_gui_h, 1,0,1,1);
-        draw_rect(10,10,40,20, 0,1,0,1);
         /* logo */
         draw_blood_logo((float)g_gui_w/2.0f, 30.0f, t);
         /* splash */
-        draw_splash((float)g_gui_w/2.0f, 78.0f, t);
+        draw_splash((float)g_gui_w/2.0f, 88.0f, t);
     } else {
         draw_dirt_bg();
         /* screen title */
