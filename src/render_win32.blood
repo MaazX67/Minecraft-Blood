@@ -1,6 +1,6 @@
 ﻿namespace minecraft_blood_render
 
-// Win32 framebuffer window FFI. On non-Windows this links to stubs.
+// Win32/DX10 window FFI. On non-Windows this links to stubs.
 extern service Win32Window {
     fn create(width: i32, height: i32) -> i32 = "mb_window_create"
     fn poll() -> i32 = "mb_window_poll"
@@ -12,6 +12,7 @@ extern service Win32Window {
     fn key_down(vk: i32) -> i32 = "mb_window_key_down"
     fn sleep_ms(ms: i32) = "mb_window_sleep_ms"
     fn time_ms() -> u64 = "mb_time_ms"
+    fn run_ui(smoke_only: i32) -> i32 = "mb_run_ui"
 }
 
 pub fn window_create(width: i32, height: i32) -> i32 needs { Win32Window } {
@@ -52,4 +53,8 @@ pub fn window_sleep_ms(ms: i32) needs { Win32Window } {
 
 pub fn window_time_ms() -> u64 needs { Win32Window } {
     Win32Window.time_ms()
+}
+
+pub fn window_run_ui(smoke_only: i32) -> i32 needs { Win32Window } {
+    Win32Window.run_ui(smoke_only)
 }

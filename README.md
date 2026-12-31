@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 # Minecraft Blood
 
@@ -20,7 +20,7 @@
 **Minecraft Blood** is a clean-room systems replica prototype targeting the feel of **Minecraft Java Edition 26.4.1**.  
 It is built in **Blood** (native language) with Horizon-style parity discipline: behavior is treated as spec, systems are deterministic/tested, and local Mojang files are used only as private reference/oracle input (never committed).
 
-> Status: **A-Z systems prototype (C8)** — menus, settings, fake flat world, HUD/player, mobs/combat/PvP, inventory/crafting model, portals, and Ender Dragon progression are implemented and VM-tested. Native Win32/DX11 renderer is the next layer.
+> Status: **A-Z systems prototype (C8)** â€” menus, settings, fake flat world, HUD/player, mobs/combat/PvP, inventory/crafting model, portals, and Ender Dragon progression are implemented and VM-tested. Native Win32/DX11 renderer is the next layer.
 
 ## Highlights
 
@@ -35,6 +35,12 @@ It is built in **Blood** (native language) with Horizon-style parity discipline:
 - **Combat/PvP**: attack cooldown, weapon damage, armor reduction, PvP hit resolution
 - **Progression**: Nether portal -> 12 Eyes of Ender -> End portal -> Ender Dragon fight -> Credits
 - **End-to-end VM test**: menu to Ender Dragon defeat/credits passes
+
+## Run (Windows)
+
+- **MCBlood.exe** (DX10, 1:1 26.4.1 title/menu UI) - built by GitHub Actions (dist/MCBlood.exe / dist/BloodLauncher.exe)
+- Runtime assets are loaded from your local %APPDATA%\Migurinth\meta\versions\26.4.1\26.4.1.jar (fallback .minecraft).
+- Smoke test: MCBlood.exe --smoke-test
 
 ## Play now (Web)
 
@@ -96,17 +102,17 @@ git push origin v0.1
 
 ```text
 .
-├── main.blood                  # Smoke/demo entrypoint
-├── lib.blood                   # Core game systems prototype
-├── package.blood               # Blood package manifest
-├── build_exe.ps1               # Local Windows build script
-├── docs/
-│   ├── CHECKPOINTS.md
-│   ├── JAVA_2641_MENU_BOOK.md
-│   ├── STATUS_FULL_AZ.txt
-│   └── STATUS_C4.txt
-├── .github/workflows/release.yml
-└── tools/blood/                # Bundled Blood compiler + licenses (for CI)
+â”œâ”€â”€ main.blood                  # Smoke/demo entrypoint
+â”œâ”€â”€ lib.blood                   # Core game systems prototype
+â”œâ”€â”€ package.blood               # Blood package manifest
+â”œâ”€â”€ build_exe.ps1               # Local Windows build script
+â”œâ”€â”€ docs/
+â”‚   â”œâ”€â”€ CHECKPOINTS.md
+â”‚   â”œâ”€â”€ JAVA_2641_MENU_BOOK.md
+â”‚   â”œâ”€â”€ STATUS_FULL_AZ.txt
+â”‚   â””â”€â”€ STATUS_C4.txt
+â”œâ”€â”€ .github/workflows/release.yml
+â””â”€â”€ tools/blood/                # Bundled Blood compiler + licenses (for CI)
 ```
 
 ## Architecture / parity discipline
@@ -142,6 +148,7 @@ Do not commit or redistribute Mojang/Minecraft proprietary assets, jars, or deco
 
 ## Credits
 
-- **Maazstudio** — project direction / build
-- **Blood** — language/toolchain
+- **Maazstudio** â€” project direction / build
+- **Blood** â€” language/toolchain
 - Minecraft is a trademark of Mojang Synergies AB.
+

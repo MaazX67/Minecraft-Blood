@@ -168,20 +168,21 @@ jobs:
           blood test --engine vm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Windows EXE
+      - name: Build Windows EXE (MCBlood + BloodLauncher)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          blood build main.blood -o .\dist\MinecraftBlood.exe
+          blood build main.blood -o .\dist\MCBlood.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Item .\dist\MinecraftBlood.exe | Select-Object Name,Length,LastWriteTime
+          Copy-Item .\dist\MCBlood.exe .\dist\BloodLauncher.exe -Force
+          Get-Item .\dist\MCBlood.exe,.\dist\BloodLauncher.exe | Select-Object Name,Length,LastWriteTime
 
-      - name: Smoke test EXE starts
+      - name: Smoke test MCBlood.exe starts
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $p = Start-Process -FilePath .\dist\MinecraftBlood.exe -ArgumentList "--smoke-test" -PassThru -WindowStyle Hidden
+          $p = Start-Process -FilePath .\dist\MCBlood.exe -ArgumentList "--smoke-test" -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 3
           if ($p.HasExited) {
             if ($p.ExitCode -ne 0) { exit $p.ExitCode }
@@ -195,7 +196,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MinecraftBlood-windows-x64
-          path: dist/MinecraftBlood.exe
+          path: |
+            dist/MCBlood.exe
+            dist/BloodLauncher.exe
 
   deploy-pages:
     name: Deploy web to GitHub Pages

@@ -1,6 +1,6 @@
 ﻿Package {
     name: "minecraft_blood"
-    version: "0.1.1"
+    version: "0.2.0"
     entry: "minecraft_blood_main.main"
     ffi: Ffi {
         symbols: [
@@ -14,6 +14,7 @@
             "mb_window_key_down",
             "mb_window_sleep_ms",
             "mb_time_ms",
+            "mb_run_ui",
             "wasm_init",
             "wasm_tick",
             "wasm_render",
@@ -22,13 +23,13 @@
             "wasm_state_tick",
         ]
         windows: Link {
-            c_sources: ["native/render_win32.c"]
+            c_sources: ["native/dx10_client.c"]
         }
         linux: Link {
-            c_sources: ["native/render_win32.c"]
+            c_sources: ["native/dx10_client.c"]
         }
         macos: Link {
-            c_sources: ["native/render_win32.c"]
+            c_sources: ["native/dx10_client.c"]
         }
     }
 }
